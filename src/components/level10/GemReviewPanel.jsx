@@ -22,6 +22,7 @@ import {
 import { Button } from "@/components/ui/Button.jsx";
 import { Input } from "@/components/ui/Input.jsx";
 import { Textarea } from "@/components/ui/Textarea.jsx";
+import { DatePicker } from "@/components/ui/DatePicker.jsx";
 import {
   Select,
   SelectContent,
@@ -610,11 +611,21 @@ export function GemReviewPanel({
                                     </SelectContent>
                                   </Select>
                                 ) : (
-                                  <Input type="date" value={editDueDate} onChange={(e) => setEditDueDate(e.target.value)} className="h-8" />
+                                  <DatePicker
+                                    value={editDueDate}
+                                    onChange={setEditDueDate}
+                                    placeholder="Due date"
+                                    className="h-8"
+                                  />
                                 )}
                               </div>
                               {editHorizon === "quarterly" ? (
-                                <Input type="date" value={editDueDate} onChange={(e) => setEditDueDate(e.target.value)} className="h-8" />
+                                <DatePicker
+                                  value={editDueDate}
+                                  onChange={setEditDueDate}
+                                  placeholder="Due date"
+                                  className="h-8"
+                                />
                               ) : null}
                             </div>
                           ) : (
@@ -735,7 +746,12 @@ export function GemReviewPanel({
           ) : (
             <div className="h-9 w-[90px]" />
           )}
-          <Input type="date" value={newDueDate} onChange={(e) => setNewDueDate(e.target.value)} className="h-9" />
+          <DatePicker
+            value={newDueDate}
+            onChange={setNewDueDate}
+            placeholder="Due date"
+            className="h-9"
+          />
           <Button onClick={addGem} disabled={adding}><Plus className="h-4 w-4 mr-1.5" />Add</Button>
         </div>
         <datalist id="gems-owners">{users.map((u) => <option key={u.ghl_id} value={u.name || u.email || u.ghl_id} />)}</datalist>

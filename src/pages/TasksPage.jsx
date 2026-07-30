@@ -32,6 +32,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/Select.jsx";
+import { DatePicker } from "@/components/ui/DatePicker.jsx";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/Popover.jsx";
 import {
   Command,
@@ -431,11 +432,11 @@ export function TasksPage() {
                 <PopoverContent className="p-3 w-64 space-y-2">
                   <div>
                     <label className="text-xs text-muted-foreground">From</label>
-                    <Input type="date" value={fCreatedFrom} onChange={(e) => setFCreatedFrom(e.target.value)} />
+                    <DatePicker value={fCreatedFrom} onChange={setFCreatedFrom} placeholder="From" className="mt-1" />
                   </div>
                   <div>
                     <label className="text-xs text-muted-foreground">To</label>
-                    <Input type="date" value={fCreatedTo} onChange={(e) => setFCreatedTo(e.target.value)} />
+                    <DatePicker value={fCreatedTo} onChange={setFCreatedTo} placeholder="To" className="mt-1" />
                   </div>
                 </PopoverContent>
               </Popover>
@@ -450,11 +451,11 @@ export function TasksPage() {
                 <PopoverContent className="p-3 w-64 space-y-2">
                   <div>
                     <label className="text-xs text-muted-foreground">From</label>
-                    <Input type="date" value={fDueFrom} onChange={(e) => setFDueFrom(e.target.value)} />
+                    <DatePicker value={fDueFrom} onChange={setFDueFrom} placeholder="From" className="mt-1" />
                   </div>
                   <div>
                     <label className="text-xs text-muted-foreground">To</label>
-                    <Input type="date" value={fDueTo} onChange={(e) => setFDueTo(e.target.value)} />
+                    <DatePicker value={fDueTo} onChange={setFDueTo} placeholder="To" className="mt-1" />
                   </div>
                 </PopoverContent>
               </Popover>

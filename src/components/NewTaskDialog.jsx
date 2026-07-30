@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/Input.jsx";
 import { Textarea } from "@/components/ui/Textarea.jsx";
 import { Label } from "@/components/ui/Label.jsx";
 import { Button } from "@/components/ui/Button.jsx";
+import { DatePicker } from "@/components/ui/DatePicker.jsx";
 import {
   Select,
   SelectContent,
@@ -339,11 +340,11 @@ export function NewTaskDialog({
           <div className={`grid gap-3 ${locked ? "grid-cols-1" : "grid-cols-2"}`}>
             <div className="space-y-1.5">
               <Label>Due date</Label>
-              <Input
-                type="date"
+              <DatePicker
                 value={dueDate}
-                readOnly={recurrence !== "none"}
-                onChange={(e) => setDueDate(e.target.value)}
+                disabled={recurrence !== "none"}
+                onChange={setDueDate}
+                placeholder="Due date"
               />
               {recurrence !== "none" && (
                 <p className="text-xs text-muted-foreground">Set automatically from the repeat schedule.</p>
@@ -402,7 +403,11 @@ export function NewTaskDialog({
               {recurrence !== "none" && (
                 <div className="space-y-1.5">
                   <Label>Repeat until (optional)</Label>
-                  <Input type="date" value={recurrenceUntil} onChange={(e) => setRecurrenceUntil(e.target.value)} />
+                  <DatePicker
+                    value={recurrenceUntil}
+                    onChange={setRecurrenceUntil}
+                    placeholder="Repeat until"
+                  />
                 </div>
               )}
               {recurrence !== "none" && (

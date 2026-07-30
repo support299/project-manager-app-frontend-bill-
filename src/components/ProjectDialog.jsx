@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/Input.jsx";
 import { Textarea } from "@/components/ui/Textarea.jsx";
 import { Label } from "@/components/ui/Label.jsx";
 import { Button } from "@/components/ui/Button.jsx";
+import { DatePicker } from "@/components/ui/DatePicker.jsx";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/Popover.jsx";
 import {
   Command,
@@ -173,7 +174,7 @@ export function ProjectDialog({ open, onOpenChange, onSaved, project }) {
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label>Due date</Label>
-              <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+              <DatePicker value={dueDate} onChange={setDueDate} placeholder="Due date" />
             </div>
             <div className="space-y-1.5">
               <Label>Assignees</Label>

@@ -36,6 +36,7 @@ import { Input } from "@/components/ui/Input.jsx";
 import { Textarea } from "@/components/ui/Textarea.jsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/Select.jsx";
 import { Checkbox } from "@/components/ui/Checkbox.jsx";
+import { DatePicker } from "@/components/ui/DatePicker.jsx";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/Popover.jsx";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/Command.jsx";
 import { toast } from "sonner";
@@ -384,14 +385,14 @@ export function TaskDetail({
           </div>
           <div>
             <div className="text-muted-foreground text-xs mb-1">Due date</div>
-            <Input
-              type="date"
+            <DatePicker
               key={`${task.id}-${task.due_date}-${task.recurrence}`}
-              defaultValue={task.due_date ? task.due_date.slice(0, 10) : ""}
-              readOnly={task.recurrence && task.recurrence !== "none"}
-              onBlur={(e) => {
+              value={task.due_date ? task.due_date.slice(0, 10) : ""}
+              disabled={Boolean(task.recurrence && task.recurrence !== "none")}
+              placeholder="Due date"
+              onChange={(v) => {
                 if (task.recurrence && task.recurrence !== "none") return;
-                patch({ due_date: e.target.value ? new Date(e.target.value).toISOString() : null });
+                patch({ due_date: v ? new Date(v).toISOString() : null });
               }}
             />
             {task.recurrence && task.recurrence !== "none" && (
@@ -451,12 +452,12 @@ export function TaskDetail({
               {(task.recurrence && task.recurrence !== "none") && (
                 <div>
                   <div className="text-muted-foreground text-xs mb-1">Repeat until</div>
-                  <Input
-                    type="date"
+                  <DatePicker
                     key={`${task.id}-until`}
-                    defaultValue={task.recurrence_until ? task.recurrence_until.slice(0, 10) : ""}
-                    onBlur={(e) => patch({
-                      recurrence_until: e.target.value ? new Date(e.target.value + "T23:59:59").toISOString() : null,
+                    value={task.recurrence_until ? task.recurrence_until.slice(0, 10) : ""}
+                    placeholder="Repeat until"
+                    onChange={(v) => patch({
+                      recurrence_until: v ? new Date(`${v}T23:59:59`).toISOString() : null,
                     })}
                   />
                 </div>

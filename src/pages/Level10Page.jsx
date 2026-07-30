@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/Button.jsx";
 import { Input } from "@/components/ui/Input.jsx";
 import { Label } from "@/components/ui/Label.jsx";
 import { Textarea } from "@/components/ui/Textarea.jsx";
+import { DatePicker } from "@/components/ui/DatePicker.jsx";
 import {
   Dialog,
   DialogContent,
@@ -640,14 +641,22 @@ function EventDialog({ open, onOpenChange, editing, editOccurrenceDate, locId, u
                 {recurrence !== "none" && recurrence !== "custom" && (
                   <div>
                     <Label>Repeat until (optional)</Label>
-                    <Input type="date" value={recurrenceUntil} onChange={(e) => setRecurrenceUntil(e.target.value)} />
+                    <DatePicker
+                      value={recurrenceUntil}
+                      onChange={setRecurrenceUntil}
+                      placeholder="Repeat until"
+                    />
                   </div>
                 )}
               </div>
               {recurrence === "custom" && (
                 <div>
                   <Label>Repeat until (optional)</Label>
-                  <Input type="date" value={recurrenceUntil} onChange={(e) => setRecurrenceUntil(e.target.value)} />
+                  <DatePicker
+                    value={recurrenceUntil}
+                    onChange={setRecurrenceUntil}
+                    placeholder="Repeat until"
+                  />
                 </div>
               )}
             </>

@@ -74,17 +74,17 @@ const ISSUE_STATUS_LABEL = {
   dropped: "Dropped",
 };
 
-const IDS_STAGES = [
-  { value: "identify", label: "Identify" },
-  { value: "discuss", label: "Discuss" },
-  { value: "solve", label: "Solve" },
+/** Stored as identify/discuss/solve; shown as CEC (Clarify / Explore / Commit). */
+const CEC_STAGES = [
+  { value: "identify", label: "Clarify", hint: "What is the real issue?" },
+  { value: "discuss", label: "Explore", hint: "What caused it, and what are the options?" },
+  { value: "solve", label: "Commit", hint: "What decision or action are we taking?" },
 ];
 
 const DECIPHER_OPTIONS = [
-  { value: "clarity", label: "Decipher", hint: "To help with clarity — needs more information before deciding next steps." },
-  { value: "issue", label: "Issue", hint: "A problem to solve — e.g. We are not getting enough clients." },
-  { value: "task", label: "To-Do", hint: "A single action item — e.g. Send Josh a CRM payment." },
-  { value: "rock", label: "Gem", hint: "A priority (quarterly or yearly) — e.g. Sign 10 clients in 10 days." },
+  { value: "issue", label: "Issue", hint: "A problem to solve" },
+  { value: "task", label: "To-Do", hint: "A single action item" },
+  { value: "rock", label: "Gem", hint: "A priority (quarterly or yearly)" },
 ];
 
 function formatMeetingDate(occurrenceKey) {
@@ -844,18 +844,8 @@ function IssueSolverPanel({ eventId, occurrenceKey, issues, isHost, users, locat
       <div className="mb-5">
         <h2 className="text-2xl font-bold tracking-tight">Issue Solver</h2>
         <p className="text-sm text-muted-foreground mt-1">
-          IDS — Identify, Discuss, Solve · 60 minutes
+          CEC — Clarify, Explore, Commit · 60 minutes
         </p>
-      </div>
-
-      <div className="mb-4 rounded-lg border bg-muted/20 p-4 text-sm space-y-2">
-        <div className="font-medium text-xs uppercase tracking-wider text-muted-foreground">Decipher framework</div>
-        {DECIPHER_OPTIONS.map((d) => (
-          <div key={d.value} className="flex gap-2">
-            <span className="font-semibold shrink-0 w-20">{d.label}:</span>
-            <span className="text-muted-foreground">{d.hint}</span>
-          </div>
-        ))}
       </div>
 
       <div className="rounded-lg border bg-muted/30 p-4">
@@ -875,7 +865,7 @@ function IssueSolverPanel({ eventId, occurrenceKey, issues, isHost, users, locat
                 <th className="pb-2 pr-3 font-semibold w-28">Owner</th>
                 <th className="pb-2 pr-3 font-semibold w-28">Meeting Date</th>
                 <th className="pb-2 pr-3 font-semibold w-24">Status</th>
-                <th className="pb-2 pr-3 font-semibold min-w-[200px]">IDS</th>
+                <th className="pb-2 pr-3 font-semibold min-w-[200px]">CEC</th>
                 <th className="pb-2 pr-3 font-semibold w-32">Decipher</th>
                 <th className="pb-2 font-semibold w-20" />
               </tr>
@@ -891,6 +881,7 @@ function IssueSolverPanel({ eventId, occurrenceKey, issues, isHost, users, locat
                 visibleIssues.map((issue) => {
                   const isEditing = editingId === issue.id;
                   const decipher = DECIPHER_OPTIONS.find((d) => d.value === issue.decipher_type);
+                  const cecStage = CEC_STAGES.find((s) => s.value === issue.ids_stage);
                   return (
                     <tr key={issue.id} className={issue.status === "solved" ? "opacity-60" : ""}>
                       <td className="py-3 pr-3 align-top">
@@ -922,10 +913,11 @@ function IssueSolverPanel({ eventId, occurrenceKey, issues, isHost, users, locat
                       </td>
                       <td className="py-3 pr-3 align-top">
                         <div className="inline-flex rounded-md border bg-card p-0.5">
-                          {IDS_STAGES.map((s) => (
+                          {CEC_STAGES.map((s) => (
                             <button
                               key={s.value}
                               type="button"
+                              title={s.hint}
                               onClick={() => setIdsStage(issue, s.value)}
                               className={`px-2 py-1 text-[11px] rounded transition-colors ${
                                 issue.ids_stage === s.value
@@ -937,6 +929,11 @@ function IssueSolverPanel({ eventId, occurrenceKey, issues, isHost, users, locat
                             </button>
                           ))}
                         </div>
+                        {cecStage ? (
+                          <p className="text-[10px] text-muted-foreground mt-1 leading-tight max-w-[220px]">
+                            {cecStage.hint}
+                          </p>
+                        ) : null}
                       </td>
                       <td className="py-3 pr-3 align-top">
                         <Select
@@ -1058,7 +1055,7 @@ function IssueSolverPanel({ eventId, occurrenceKey, issues, isHost, users, locat
         </div>
 
         <p className="mt-3 text-xs text-muted-foreground">
-          Anyone can add issues and work through IDS. Meeting date is set from this occurrence. Use Decipher to classify — convert To-Dos and Gems with the action buttons. Mark the issue Solved yourself when done.
+          Anyone can add issues and work through CEC. Meeting date is set from this occurrence. Use Decipher to classify — convert To-Dos and Gems with the action buttons. Mark the issue Solved yourself when done.
         </p>
       </div>
     </div>

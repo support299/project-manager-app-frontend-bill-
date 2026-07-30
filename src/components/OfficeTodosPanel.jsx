@@ -11,6 +11,7 @@ import { useSession } from "@/hooks/useSession.js";
 import { Button } from "@/components/ui/Button.jsx";
 import { Input } from "@/components/ui/Input.jsx";
 import { Checkbox } from "@/components/ui/Checkbox.jsx";
+import { DatePicker } from "@/components/ui/DatePicker.jsx";
 import {
   Select,
   SelectContent,
@@ -143,7 +144,7 @@ export function OfficeTodosPanel({ locationId, eventId, users = [], compact = fa
 
       <form
         onSubmit={handleAdd}
-        className="mb-8 grid grid-cols-1 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_140px_auto] gap-2"
+        className="mb-8 grid grid-cols-1 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_170px_auto] gap-2"
       >
         <Input
           value={draftTitle}
@@ -165,11 +166,11 @@ export function OfficeTodosPanel({ locationId, eventId, users = [], compact = fa
             ))}
           </SelectContent>
         </Select>
-        <Input
-          type="date"
+        <DatePicker
           value={draftDue}
-          onChange={(e) => setDraftDue(e.target.value)}
+          onChange={setDraftDue}
           disabled={loading || !locId || !eventId}
+          placeholder="by When"
         />
         <Button
           type="submit"
