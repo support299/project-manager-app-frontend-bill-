@@ -1,18 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useSelector } from "react-redux";
 import {
   ArrowLeft,
   Play,
   Pause,
   RotateCcw,
+  Square,
   Clock,
-  Users,
-  UserCog,
   Plus,
   Pencil,
   Trash2,
   X,
   ExternalLink,
+  Check,
+  Newspaper,
+  Bug,
+  Gem,
+  BarChart3,
+  ListChecks,
+  Flag,
+  MessageCircle,
+  Star,
+  Activity,
+  Download,
+  FileSpreadsheet,
+  Calendar,
+  MapPin,
+  Video,
+  Users,
+  Repeat,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -32,10 +49,31 @@ import {
 import { useGetGhlUsersQuery } from "@/api/locationsApi.js";
 import { getIdentity, setIdentity } from "@/utils/session.js";
 import { useSession } from "@/hooks/useSession.js";
-import { fmt, resolveMeetingHost, parseOccurrenceDate, scorecardQuarterFromDate } from "@/utils/level10.js";
+import {
+  fmt,
+  resolveMeetingHost,
+  parseOccurrenceDate,
+  scorecardQuarterFromDate,
+  buildRatingTrendPoints,
+  sameScorecardDay,
+  recurrenceLabel,
+} from "@/utils/level10.js";
 import { ScorecardPanel } from "@/components/level10/ScorecardPanel.jsx";
 import { GemReviewPanel } from "@/components/level10/GemReviewPanel.jsx";
+import {
+  PanelHeader,
+  EmptyState,
+  SectionLabel,
+  OwnerAvatar,
+  OwnerMineFilter,
+  ownerMatchesMine,
+  l10Card,
+  l10Surface,
+  l10Inset,
+  l10PrimaryBtn,
+} from "@/components/level10/level10Ui.jsx";
 import { OfficeTodosPanel } from "@/components/OfficeTodosPanel.jsx";
+import { Level10ActivityFeed } from "@/components/level10/Level10ActivityFeed.jsx";
 import { useCreateOfficeTodoMutation } from "@/api/officeTodosApi.js";
 import { Button } from "@/components/ui/Button.jsx";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs.jsx";
@@ -57,15 +95,16 @@ import {
   SelectValue,
 } from "@/components/ui/Select.jsx";
 import { Checkbox } from "@/components/ui/Checkbox.jsx";
+import { cn } from "@/utils/cn.js";
 
 const AGENDA_TABS = [
-  { value: "segue", label: "Segue" },
-  { value: "scorecard", label: "Scorecard" },
-  { value: "rock-review", label: "Gem Review" },
-  { value: "headlines", label: "Headlines" },
-  { value: "issue-solver", label: "Issue Solver" },
-  { value: "todo-review", label: "To-Do Review" },
-  { value: "conclude", label: "Conclude" },
+  { value: "segue", label: "Segue", icon: MessageCircle },
+  { value: "scorecard", label: "Scorecard", icon: BarChart3 },
+  { value: "rock-review", label: "Gem Review", icon: Gem },
+  { value: "headlines", label: "Headlines", icon: Newspaper },
+  { value: "issue-solver", label: "Issue Solver", icon: Bug },
+  { value: "todo-review", label: "To-Dos", icon: ListChecks },
+  { value: "conclude", label: "Conclude", icon: Flag },
 ];
 
 const ISSUE_STATUS_LABEL = {
@@ -91,6 +130,28 @@ function formatMeetingDate(occurrenceKey) {
   if (!occurrenceKey || occurrenceKey === "default") return "—";
   const d = new Date(occurrenceKey);
   return Number.isNaN(d.getTime()) ? occurrenceKey : d.toLocaleDateString();
+}
+
+function meetingWhenLabel(event, occurrenceKey) {
+  const occ = parseOccurrenceDate(occurrenceKey);
+  const start = occ || parseOccurrenceDate(event?.starts_at);
+  if (!start) return null;
+  return start.toLocaleString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function meetingEndLabel(event, occurrenceKey, durationMs) {
+  const occ = parseOccurrenceDate(occurrenceKey);
+  const start = occ || parseOccurrenceDate(event?.starts_at);
+  if (!start || !durationMs) return null;
+  const end = new Date(start.getTime() + durationMs);
+  return end.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
 function apiError(err, fallback) {
@@ -132,9 +193,14 @@ export function Level10MeetingPage() {
   const rocks = meetingState?.rocks ?? [];
   const rockStatuses = meetingState?.rock_statuses ?? [];
   const rockNotes = meetingState?.rock_notes ?? [];
+  const rockSubtasks = meetingState?.rock_subtasks ?? [];
   const headlines = meetingState?.headlines ?? [];
+  const headlinesHistory = meetingState?.headlines_history ?? [];
   const ratings = meetingState?.ratings ?? [];
+  const ratingsHistory = meetingState?.ratings_history ?? [];
   const issues = meetingState?.issues ?? [];
+  const valueEntries = meetingState?.measurable_value_entries ?? [];
+  const activities = meetingState?.activities ?? [];
 
   const locId = event?.location_id ?? null;
   const { data: usersData } = useGetGhlUsersQuery(
@@ -216,6 +282,17 @@ export function Level10MeetingPage() {
   async function onResume() {
     await upsertTimerPatch({ status: "running", started_at: new Date().toISOString() });
   }
+  async function onStop() {
+    let elapsed = Number(timer?.elapsed_ms) || 0;
+    if (timer?.status === "running" && timer.started_at) {
+      elapsed += Date.now() - new Date(timer.started_at).getTime();
+    }
+    await upsertTimerPatch({
+      status: "stopped",
+      started_at: null,
+      elapsed_ms: elapsed,
+    });
+  }
   async function onReset() {
     await upsertTimerPatch({ status: "idle", started_at: null, elapsed_ms: 0 });
   }
@@ -240,6 +317,10 @@ export function Level10MeetingPage() {
 
   const identity = getIdentity();
   const identityKey = session.ghlUserId || identity?.email || identity?.name || null;
+  const mineNames = useMemo(
+    () => [session.name, session.email, identity?.name, identity?.email].filter(Boolean),
+    [session.name, session.email, identity?.name, identity?.email],
+  );
 
   const isHost = useMemo(
     () => resolveMeetingHost({
@@ -273,120 +354,271 @@ export function Level10MeetingPage() {
     }
   }
 
+  const agendaIndex = AGENDA_TABS.findIndex((t) => t.value === agendaTab);
+  const minutes = event ? Math.round(durationMs / 60000) : null;
+  const recurrence = event ? recurrenceLabel(event) : null;
+  const whenLabel = event ? meetingWhenLabel(event, occurrenceKey) : null;
+  const endTimeLabel = event ? meetingEndLabel(event, occurrenceKey, durationMs) : null;
+  const locationOnline = event?.location_type === "online";
+  const locationValue = event?.location_value?.trim() || null;
+  const timezone = event?.timezone || null;
+
+  const statusLabel =
+    status === "running" ? "Running"
+      : status === "paused" ? "Paused"
+        : status === "stopped" ? "Ended"
+          : "Ready";
+
+  const statusDot =
+    status === "running" ? "bg-emerald-500"
+      : status === "paused" ? "bg-amber-500"
+        : status === "stopped" ? "bg-muted-foreground"
+          : "bg-emerald-500";
+
+  const peopleList = useMemo(() => {
+    const ids = attendeeIds.length ? attendeeIds : hostIds;
+    const sessionIds = new Set(
+      [session.ghlUserId].filter(Boolean).map(String),
+    );
+    const sessionName = (session.name || "").trim().toLowerCase();
+    const sessionEmail = (session.email || "").trim().toLowerCase();
+
+    return ids.map((id) => {
+      const label = userLabel(id);
+      const labelLower = String(label || "").trim().toLowerCase();
+      const isYou =
+        sessionIds.has(String(id))
+        || (sessionName && labelLower === sessionName)
+        || (sessionEmail && labelLower === sessionEmail);
+      return {
+        id,
+        label,
+        isHost: hostIds.includes(id),
+        isYou,
+      };
+    });
+  }, [attendeeIds, hostIds, session.ghlUserId, session.name, session.email, users]);
+
   return (
-    <div className="min-h-screen bg-background">
-      <div className="border-b bg-card">
-        <div className="max-w-[1600px] mx-auto px-4 py-3 flex items-center gap-3">
-          <Link to="/level10">
-            <Button variant="ghost" size="sm" className="h-9"><ArrowLeft className="h-4 w-4 mr-1.5" />Back</Button>
-          </Link>
-          <h1 className="text-lg font-semibold">Meeting Timer</h1>
-        </div>
-
-        <div className="max-w-[1600px] mx-auto px-4 pb-4 flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-4">
-            <div>
-              <div className="text-xs uppercase tracking-wide text-muted-foreground">Meeting</div>
-              <h2 className="text-xl font-bold">{event?.title || (loading ? "Loading…" : "—")}</h2>
+    <div className="min-h-screen bg-muted/30">
+      <header className="sticky top-0 z-40 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 border-b border-border/50 shadow-sm">
+        <div className="max-w-[1600px] mx-auto px-4 py-3.5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <Link
+                to="/level10"
+                className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors mb-1.5"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                Meetings
+              </Link>
+              <h1 className="text-2xl sm:text-[1.75rem] font-bold tracking-tight text-foreground leading-tight truncate">
+                {event?.title || (loading ? "Loading…" : "—")}
+              </h1>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted-foreground">
+                {whenLabel && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Calendar className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                    <span className="text-foreground/80">
+                      {whenLabel}
+                      {endTimeLabel ? ` – ${endTimeLabel}` : ""}
+                    </span>
+                  </span>
+                )}
+                {minutes != null && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                    {minutes} min
+                  </span>
+                )}
+                {recurrence && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Repeat className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                    {recurrence}
+                  </span>
+                )}
+                {(locationValue || event?.location_type) && (
+                  <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+                    {locationOnline
+                      ? <Video className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                      : <MapPin className="h-3.5 w-3.5 shrink-0 opacity-70" />}
+                    {locationValue ? (
+                      locationOnline ? (
+                        <a
+                          href={locationValue}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-primary hover:underline inline-flex items-center gap-1 truncate max-w-[14rem] sm:max-w-xs"
+                        >
+                          <span className="truncate">{locationValue}</span>
+                          <ExternalLink className="h-3 w-3 shrink-0" />
+                        </a>
+                      ) : (
+                        <span className="truncate max-w-[14rem] sm:max-w-xs">{locationValue}</span>
+                      )
+                    ) : (
+                      <span>{locationOnline ? "Online" : "In person"}</span>
+                    )}
+                  </span>
+                )}
+                {timezone && (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground/80">
+                    {timezone}
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1.5">
+                  <Users className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                  {peopleList.length} {peopleList.length === 1 ? "person" : "people"}
+                </span>
+                <span className="hidden sm:inline text-xs text-muted-foreground/70">
+                  Live for everyone in this room
+                </span>
+              </div>
             </div>
-            <div className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
-              <Clock className="h-4 w-4" />
-              {event ? Math.round(durationMs / 60000) : "—"} min
+
+            <div className="flex items-center gap-3 rounded-2xl bg-card px-4 py-3 ring-1 ring-black/[0.05] dark:ring-white/[0.08] shadow-sm w-full lg:w-auto">
+              <div className="min-w-[5.5rem]">
+                <div
+                  className={cn(
+                    "text-2xl font-mono font-bold tabular-nums tracking-tight leading-none",
+                    remaining === 0 && status !== "idle" ? "text-destructive" : "text-foreground",
+                  )}
+                >
+                  {fmt(status === "idle" ? durationMs : remaining)}
+                </div>
+                <div className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <span className={cn("h-1.5 w-1.5 rounded-full", statusDot, status === "running" && "animate-pulse")} />
+                  {statusLabel}
+                </div>
+              </div>
+              <div className="h-10 w-px bg-border/60 shrink-0" />
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {status === "idle" && (
+                  <Button className="h-10 rounded-xl px-4 font-semibold" onClick={onStart}>
+                    <Play className="h-4 w-4" />Start
+                  </Button>
+                )}
+                {status === "running" && (
+                  <>
+                    <Button variant="secondary" className="h-10 rounded-xl" onClick={onPause}>
+                      <Pause className="h-4 w-4" />Pause
+                    </Button>
+                    <Button variant="ghost" size="icon" className="h-10 w-10 rounded-xl text-destructive hover:text-destructive" onClick={onStop} title="Stop">
+                      <Square className="h-4 w-4" />
+                    </Button>
+                    <Button variant="ghost" size="icon" className="h-10 w-10 rounded-xl" onClick={onReset} title="Reset">
+                      <RotateCcw className="h-4 w-4" />
+                    </Button>
+                  </>
+                )}
+                {status === "paused" && (
+                  <>
+                    <Button className="h-10 rounded-xl px-4 font-semibold" onClick={onResume}>
+                      <Play className="h-4 w-4" />Resume
+                    </Button>
+                    <Button variant="ghost" size="icon" className="h-10 w-10 rounded-xl text-destructive hover:text-destructive" onClick={onStop} title="Stop">
+                      <Square className="h-4 w-4" />
+                    </Button>
+                    <Button variant="ghost" size="icon" className="h-10 w-10 rounded-xl" onClick={onReset} title="Reset">
+                      <RotateCcw className="h-4 w-4" />
+                    </Button>
+                  </>
+                )}
+                {status === "stopped" && (
+                  <Button variant="secondary" className="h-10 rounded-xl" onClick={onReset}>
+                    <RotateCcw className="h-4 w-4" />Reset
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
-
-          <div className="flex items-center gap-3">
-            <div className={`text-3xl font-mono font-bold tabular-nums ${remaining === 0 && status !== "idle" ? "text-destructive" : ""}`}>
-              {fmt(status === "idle" ? durationMs : remaining)}
-            </div>
-            <div className="text-xs uppercase tracking-wide text-muted-foreground w-14 text-right">
-              {status === "running" ? "Running" : status === "paused" ? "Paused" : "Ready"}
-            </div>
-            {status === "idle" && (
-              <Button size="sm" onClick={onStart}><Play className="h-4 w-4 mr-1.5" />Start</Button>
-            )}
-            {status === "running" && (
-              <>
-                <Button size="sm" variant="secondary" onClick={onPause}><Pause className="h-4 w-4 mr-1.5" />Pause</Button>
-                <Button size="sm" variant="outline" onClick={onReset}><RotateCcw className="h-4 w-4 mr-1.5" />Reset</Button>
-              </>
-            )}
-            {status === "paused" && (
-              <>
-                <Button size="sm" onClick={onResume}><Play className="h-4 w-4 mr-1.5" />Resume</Button>
-                <Button size="sm" variant="outline" onClick={onReset}><RotateCcw className="h-4 w-4 mr-1.5" />Reset</Button>
-              </>
-            )}
-          </div>
         </div>
+      </header>
 
-        <div className="max-w-[1600px] mx-auto px-4 pb-3 text-[11px] text-muted-foreground">
-          Live — anyone viewing this meeting sees the timer in real time.
-        </div>
-      </div>
-
-      <div className="max-w-[1600px] mx-auto px-4 py-4 grid grid-cols-1 lg:grid-cols-[340px_minmax(0,1fr)] gap-4">
-        <div className="space-y-4">
-          <div className="rounded-lg border bg-card p-3">
-            <h3 className="font-medium mb-3">Meeting Agenda</h3>
+      <div className="max-w-[1600px] mx-auto px-4 py-5 grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] gap-5">
+        <aside className="space-y-5 lg:sticky lg:top-[7.5rem] lg:self-start lg:max-h-[calc(100vh-8rem)] lg:overflow-y-auto">
+          <nav aria-label="Meeting agenda">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2.5 px-1">
+              Agenda
+            </h3>
             <Tabs value={agendaTab} onValueChange={setAgendaTab} orientation="vertical">
-              <TabsList className="flex flex-col h-auto w-full bg-muted/40 p-1 gap-1">
-                {AGENDA_TABS.map((t) => (
-                  <TabsTrigger key={t.value} value={t.value} className="w-full justify-start data-[state=active]:bg-background">
-                    {t.label}
-                  </TabsTrigger>
-                ))}
+              <TabsList className="flex flex-col h-auto w-full bg-transparent p-0 gap-0.5">
+                {AGENDA_TABS.map((t, idx) => {
+                  const done = idx < agendaIndex;
+                  const current = idx === agendaIndex;
+                  const upcoming = idx > agendaIndex;
+                  return (
+                    <TabsTrigger
+                      key={t.value}
+                      value={t.value}
+                      className={cn(
+                        "w-full justify-start gap-2.5 rounded-lg px-2.5 py-2 h-auto text-sm font-medium shadow-none border border-transparent",
+                        "data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:border-border/60",
+                        done && "text-muted-foreground",
+                        upcoming && "text-muted-foreground/75",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold",
+                          current && "bg-primary text-primary-foreground",
+                          done && "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                          upcoming && "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {done ? <Check className="h-3.5 w-3.5" strokeWidth={2.5} /> : idx + 1}
+                      </span>
+                      <span className="truncate text-left">{t.label}</span>
+                    </TabsTrigger>
+                  );
+                })}
               </TabsList>
             </Tabs>
-          </div>
+          </nav>
 
-          <div className="rounded-lg border bg-card p-3">
-            <h3 className="font-medium mb-3">People</h3>
-            {session.ghlUserId || session.name || session.email ? (
-              <div className={`mb-3 text-xs px-2.5 py-1.5 rounded-md ${isHost ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}>
-                You are logged in as <span className="font-medium">{session.name || session.email || "User"}</span>
-                {" · "}
-                <span className="font-medium">{isHost ? "Host" : "Participant"}</span>
-              </div>
-            ) : (
-              <div className="mb-3 text-xs px-2.5 py-1.5 rounded-md bg-amber-500/10 text-amber-800 dark:text-amber-200">
-                Sign in via GHL to identify your role. Host-only controls are hidden until then.
-              </div>
-            )}
-            <div className="space-y-3">
-              <div>
-                <div className="text-xs uppercase tracking-wide text-muted-foreground mb-1.5 flex items-center gap-1">
-                  <UserCog className="h-3 w-3" />Meeting Hosts
-                </div>
-                {hostIds.length === 0 ? (
-                  <div className="text-sm text-muted-foreground">—</div>
-                ) : (
-                  <div className="flex flex-wrap gap-1">
-                    {hostIds.map((id) => (
-                      <span key={id} className="text-xs px-2 py-0.5 rounded-full bg-primary/10">{userLabel(id)}</span>
-                    ))}
+          <div className="pt-4 border-t border-border/50">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2.5 px-1">
+              People · {peopleList.length}
+            </h3>
+            {!session.ghlUserId && !session.name && !session.email ? (
+              <p className="px-1 mb-2 text-[11px] text-amber-700 dark:text-amber-300 leading-snug">
+                Sign in via GHL to identify your role.
+              </p>
+            ) : null}
+            <div className="space-y-0.5">
+              {peopleList.map((person) => (
+                <div key={person.id} className="flex items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-sm">
+                  <OwnerAvatar name={person.label} size="md" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-foreground/90 leading-tight">
+                      {person.label}
+                      {person.isYou ? (
+                        <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">(you)</span>
+                      ) : null}
+                    </div>
                   </div>
-                )}
-              </div>
-              <div>
-                <div className="text-xs uppercase tracking-wide text-muted-foreground mb-1.5 flex items-center gap-1">
-                  <Users className="h-3 w-3" />Attendees
+                  {person.isHost ? (
+                    <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground shrink-0">
+                      Host
+                    </span>
+                  ) : null}
                 </div>
-                {attendeeIds.length === 0 ? (
-                  <div className="text-sm text-muted-foreground">—</div>
-                ) : (
-                  <div className="flex flex-wrap gap-1">
-                    {attendeeIds.map((id) => (
-                      <span key={id} className="text-xs px-2 py-0.5 rounded-full bg-muted">{userLabel(id)}</span>
-                    ))}
-                  </div>
-                )}
-              </div>
+              ))}
+              {peopleList.length === 0 ? (
+                <div className="px-1 text-xs text-muted-foreground">No people listed</div>
+              ) : null}
             </div>
           </div>
-        </div>
 
-        <div className="rounded-lg border bg-card min-h-[400px] min-w-0 overflow-hidden">
+          <MeetingActivitySection
+            activities={activities}
+            mineNames={mineNames}
+          />
+
+          <MeetingReportsCard eventId={eventId} />
+        </aside>
+
+        <div className={cn(l10Card, "min-h-[420px] min-w-0 overflow-hidden bg-background")}>
           {agendaTab === "segue" ? (
             <SeguePanel
               segues={segues}
@@ -402,6 +634,7 @@ export function Level10MeetingPage() {
               occurrenceKey={occurrenceKey}
               measurables={measurables}
               values={mValues}
+              valueEntries={valueEntries}
               isHost={isHost}
               users={users}
             />
@@ -413,13 +646,20 @@ export function Level10MeetingPage() {
               rocks={rocks}
               statuses={rockStatuses}
               rockNotes={rockNotes}
+              rockSubtasks={rockSubtasks}
               isHost={isHost}
               users={users}
               session={session}
               identityKey={identityKey}
+              mineNames={mineNames}
             />
           ) : agendaTab === "headlines" ? (
-            <HeadlinesPanel eventId={eventId} occurrenceKey={occurrenceKey} headlines={headlines} />
+            <HeadlinesPanel
+              eventId={eventId}
+              occurrenceKey={occurrenceKey}
+              headlines={headlines}
+              headlinesHistory={headlinesHistory}
+            />
           ) : agendaTab === "issue-solver" ? (
             <IssueSolverPanel
               eventId={eventId}
@@ -429,16 +669,31 @@ export function Level10MeetingPage() {
               users={users}
               locationId={locId}
               onNavigateAgenda={setAgendaTab}
+              mineNames={mineNames}
             />
           ) : agendaTab === "todo-review" ? (
-            <div className="p-6">
-              <OfficeTodosPanel locationId={locId} eventId={eventId} users={users} />
+            <div className="p-6 sm:p-8">
+              <PanelHeader
+                icon={ListChecks}
+                title="To-Dos"
+                description="Review commitments · check off what’s done · about 5 minutes"
+              />
+              <OfficeTodosPanel
+                locationId={locId}
+                eventId={eventId}
+                occurrenceKey={occurrenceKey}
+                users={users}
+                enableHeadlinePromote
+                embedded
+                mineNames={mineNames}
+              />
             </div>
           ) : agendaTab === "conclude" ? (
             <ConcludePanel
               eventId={eventId}
               occurrenceKey={occurrenceKey}
               ratings={ratings}
+              ratingsHistory={ratingsHistory}
               isHost={isHost}
               attendeeIds={attendeeIds}
               users={users}
@@ -462,26 +717,124 @@ export function Level10MeetingPage() {
   );
 }
 
+function MeetingActivitySection({ activities, mineNames = [] }) {
+  return (
+    <div className={cn(l10Surface, "p-3")}>
+      <Level10ActivityFeed
+        activities={activities}
+        collapsible
+        defaultOpen
+        maxHeightClass="max-h-72"
+        mineNames={mineNames}
+        emptyText="No activity yet — good news, scorecard, gems, issues, to-dos, and ratings will show up here."
+      />
+    </div>
+  );
+}
+
+function MeetingReportsCard({ eventId }) {
+  const [downloading, setDownloading] = useState(false);
+  const accessToken = useSelector((s) => s.auth?.accessToken);
+
+  async function downloadFullReport() {
+    if (!eventId) return;
+    setDownloading(true);
+    try {
+      const baseUrl = import.meta.env.VITE_API_URL || "/api/v1";
+      const res = await fetch(
+        `${baseUrl}/level10/events/${eventId}/report/?type=all&export=xlsx`,
+        {
+          headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+        },
+      );
+      if (!res.ok) {
+        throw new Error(`Download failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "perfect10-report.xlsx";
+      a.click();
+      URL.revokeObjectURL(a.href);
+      toast.success("Report downloaded — Excel with all sections");
+    } catch (err) {
+      toast.error(apiError(err, "Failed to download report"));
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  return (
+    <div className={cn(l10Surface, "p-3 space-y-2.5")}>
+      <div className="flex items-center gap-2">
+        <FileSpreadsheet className="h-4 w-4 text-muted-foreground" />
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Reports</h3>
+      </div>
+      {/* <p className="text-[11px] text-muted-foreground leading-snug">
+        One download with scorecard, good news, headlines, gems, issues, ratings, and activity.
+      </p> */}
+      <Button
+        size="sm"
+        variant="outline"
+        className="w-full h-9 rounded-lg"
+        disabled={downloading || !eventId}
+        onClick={downloadFullReport}
+      >
+        <Download className="h-3.5 w-3.5 mr-1.5" />
+        {downloading ? "Downloading…" : "Download report"}
+      </Button>
+    </div>
+  );
+}
+
 function SeguePanel({ segues, canModify, onPostClick, onEdit, onDelete }) {
   return (
-    <div className="p-6">
-      <div className="flex items-start justify-between gap-4 mb-1">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight">Segue</h2>
-          <p className="text-sm text-muted-foreground mt-1">Good news — personal & professional · 5 minutes</p>
-        </div>
-        <Button onClick={onPostClick}><Plus className="h-4 w-4 mr-1.5" />Post a Segue</Button>
-      </div>
-      <div className="mt-5 rounded-lg border bg-muted/30 p-4">
-        <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-3">Share your good news</div>
+    <div className="p-6 sm:p-8">
+      <PanelHeader
+        icon={MessageCircle}
+        title="Segue"
+        description="Share good news for this meeting day. Open the upcoming occurrence anytime to post before the meeting."
+        action={
+          <Button className={l10PrimaryBtn} onClick={onPostClick}>
+            <Plus className="h-4 w-4" />Post a Segue
+          </Button>
+        }
+      />
+      <div className={cn(l10Surface, "p-5")}>
+        <SectionLabel>Share your good news</SectionLabel>
         {segues.length === 0 ? (
-          <div className="text-sm text-muted-foreground py-8 text-center">No segues posted yet. Be the first to share!</div>
+          <EmptyState
+            icon={MessageCircle}
+            title="No segues yet"
+            description="Be the first to share a win, shout-out, or bit of good news."
+            action={
+              <Button className={l10PrimaryBtn} onClick={onPostClick}>
+                <Plus className="h-4 w-4" />Post a Segue
+              </Button>
+            }
+          />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
             {segues.map((s) => (
-              <div key={s.id} className="rounded-md border bg-card p-3 flex flex-col">
+              <div key={s.id} className={cn(l10Inset, "p-4 flex flex-col bg-card")}>
                 <div className="flex items-start justify-between gap-2 mb-2">
-                  <div className="font-semibold text-primary">{s.author_name}</div>
+                  <div>
+                    <div className="font-semibold text-foreground">{s.author_name}</div>
+                    {s.created_at ? (
+                      <div className="text-[10px] text-muted-foreground mt-0.5">
+                        {new Date(s.created_at).toLocaleDateString(undefined, {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                        })}
+                        {s.occurrence_key && s.occurrence_key !== "default" ? (
+                          <span className="ml-1 opacity-70">
+                            · {formatMeetingDate(s.occurrence_key)}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
                   {canModify(s) && (
                     <div className="flex items-center gap-1 -mr-1 -mt-1">
                       <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => onEdit(s)}>
@@ -493,7 +846,7 @@ function SeguePanel({ segues, canModify, onPostClick, onEdit, onDelete }) {
                     </div>
                   )}
                 </div>
-                <div className="text-sm whitespace-pre-wrap text-foreground/90">{s.body}</div>
+                <div className="text-sm whitespace-pre-wrap text-foreground/90 leading-relaxed">{s.body}</div>
               </div>
             ))}
           </div>
@@ -590,12 +943,33 @@ function PostSegueDialog({ open, onOpenChange, eventId, occurrenceKey, editing }
   );
 }
 
-function HeadlinesPanel({ eventId, occurrenceKey, headlines }) {
+function HeadlinesPanel({ eventId, occurrenceKey, headlines, headlinesHistory = [] }) {
   const [kind, setKind] = useState("people");
   const [text, setText] = useState("");
   const [adding, setAdding] = useState(false);
+  const [reportYear, setReportYear] = useState(() => {
+    const d = parseOccurrenceDate(occurrenceKey);
+    return d?.getFullYear() ?? new Date().getFullYear();
+  });
   const [createHeadline] = useCreateLevel10HeadlineMutation();
   const [deleteHeadlineMut] = useDeleteLevel10HeadlineMutation();
+
+  const reportYearOptions = useMemo(() => {
+    const years = new Set([reportYear]);
+    for (const h of headlinesHistory) {
+      const d = parseOccurrenceDate(h.occurrence_key);
+      if (d) years.add(d.getFullYear());
+    }
+    return [...years].sort((a, b) => b - a);
+  }, [headlinesHistory, reportYear]);
+
+  const yearHeadlines = useMemo(
+    () => headlinesHistory.filter((h) => {
+      const d = parseOccurrenceDate(h.occurrence_key);
+      return d && d.getFullYear() === reportYear;
+    }),
+    [headlinesHistory, reportYear],
+  );
 
   async function addHeadline() {
     const t = text.trim();
@@ -620,52 +994,128 @@ function HeadlinesPanel({ eventId, occurrenceKey, headlines }) {
   }
 
   return (
-    <div className="p-6">
-      <div className="mb-5">
-        <h2 className="text-2xl font-bold tracking-tight">Headlines</h2>
-        <p className="text-sm text-muted-foreground mt-1">Customer & employee headlines · 5 minutes</p>
-      </div>
-      <div className="rounded-lg border bg-muted/30 p-4">
-        <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-3">Customer & Employee Headlines</div>
-        <div className="space-y-2">
+    <div className="p-6 sm:p-8">
+      <PanelHeader
+        icon={Newspaper}
+        title="Headlines"
+        description="Customer & employee headlines · 5 minutes"
+      />
+      <div className={cn(l10Surface, "p-5")}>
+        <SectionLabel>Today&apos;s Headlines</SectionLabel>
+        <div className="space-y-3">
           {headlines.length === 0 ? (
-            <div className="rounded-md border bg-card p-6 text-sm text-muted-foreground text-center">No headlines yet — add one below.</div>
+            <EmptyState
+              icon={Newspaper}
+              title="No headlines yet"
+              description="Share customer wins, employee updates, or announcements."
+            />
           ) : (
             headlines.map((h) => (
-              <div key={h.id} className="rounded-md border bg-card px-4 py-3 flex items-center gap-3">
-                <span className={`text-[10px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full shrink-0 ${h.kind === "business" ? "bg-primary/10 text-primary" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}>
-                  {h.kind === "business" ? "Business" : "People"}
-                </span>
-                <div className="flex-1 min-w-0 text-sm">{h.text}</div>
-                <Button size="icon" variant="ghost" className="h-7 w-7 text-destructive hover:text-destructive" onClick={() => removeHeadline(h)} title="Delete headline">
+              <div
+                key={h.id}
+                className={cn(l10Inset, "bg-card px-4 py-3.5 flex items-start gap-3 group")}
+              >
+                <div className="h-9 w-9 rounded-full bg-muted flex items-center justify-center shrink-0 text-muted-foreground">
+                  {h.kind === "business" ? "🎉" : "💬"}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 mb-0.5">
+                    <span className={cn(
+                      "text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full",
+                      h.kind === "business"
+                        ? "bg-sky-500/10 text-sky-800 dark:text-sky-200"
+                        : "bg-muted text-muted-foreground",
+                    )}>
+                      {h.kind === "business" ? "Business" : "People"}
+                    </span>
+                  </div>
+                  <div className="text-sm text-foreground leading-relaxed">{h.text}</div>
+                </div>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-8 w-8 opacity-0 group-hover:opacity-100 text-destructive hover:text-destructive"
+                  onClick={() => removeHeadline(h)}
+                  title="Delete headline"
+                >
                   <Trash2 className="h-4 w-4" />
                 </Button>
               </div>
             ))
           )}
         </div>
-        <div className="mt-3 grid grid-cols-1 md:grid-cols-[160px_1fr_auto] gap-2">
+        <div className="mt-4 grid grid-cols-1 md:grid-cols-[160px_1fr_auto] gap-2">
           <Select value={kind} onValueChange={setKind}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="people">People</SelectItem>
               <SelectItem value="business">Business</SelectItem>
             </SelectContent>
           </Select>
-          <Input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addHeadline(); }} placeholder="Headline…" />
-          <Button onClick={addHeadline} disabled={adding}><Plus className="h-4 w-4 mr-1.5" />Add</Button>
+          <Input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") addHeadline(); }}
+            placeholder="Headline…"
+            className="h-11 rounded-xl"
+          />
+          <Button className={l10PrimaryBtn} onClick={addHeadline} disabled={adding}>
+            <Plus className="h-4 w-4" />Add Headline
+          </Button>
         </div>
+      </div>
+
+      <div className={cn(l10Surface, "mt-6 p-5")}>
+        <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
+          <SectionLabel className="mb-0">Year report</SectionLabel>
+          <Select value={String(reportYear)} onValueChange={(v) => setReportYear(Number(v))}>
+            <SelectTrigger className="h-9 w-[100px] rounded-lg"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {reportYearOptions.map((y) => (
+                <SelectItem key={y} value={String(y)}>{y}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        {yearHeadlines.length === 0 ? (
+          <EmptyState
+            icon={Newspaper}
+            title={`No headlines for ${reportYear}`}
+            description="Headlines from meetings this year will appear here."
+          />
+        ) : (
+          <div className="space-y-2 max-h-64 overflow-y-auto">
+            {yearHeadlines.map((h) => (
+              <div key={h.id} className={cn(l10Inset, "bg-card px-3 py-2.5 flex items-start gap-3 text-sm")}>
+                <span className="text-xs text-muted-foreground whitespace-nowrap shrink-0 pt-0.5">
+                  {formatMeetingDate(h.occurrence_key)}
+                </span>
+                <span className={cn(
+                  "text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full shrink-0",
+                  h.kind === "business"
+                    ? "bg-sky-500/10 text-sky-800 dark:text-sky-200"
+                    : "bg-muted text-muted-foreground",
+                )}>
+                  {h.kind === "business" ? "Business" : "People"}
+                </span>
+                <span className="flex-1 min-w-0">{h.text}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-function IssueSolverPanel({ eventId, occurrenceKey, issues, isHost, users, locationId, onNavigateAgenda }) {
+
+function IssueSolverPanel({ eventId, occurrenceKey, issues, isHost, users, locationId, onNavigateAgenda, mineNames = [] }) {
   const [newDesc, setNewDesc] = useState("");
   const [newOwner, setNewOwner] = useState("");
   const [newDecipher, setNewDecipher] = useState("");
   const [adding, setAdding] = useState(false);
   const [showSolved, setShowSolved] = useState(false);
+  const [ownerFilter, setOwnerFilter] = useState("all");
   const [editingId, setEditingId] = useState(null);
   const [editDesc, setEditDesc] = useState("");
   const [editOwner, setEditOwner] = useState("");
@@ -690,9 +1140,28 @@ function IssueSolverPanel({ eventId, occurrenceKey, issues, isHost, users, locat
       if (diff !== 0) return diff;
       return (a.sort_order ?? 0) - (b.sort_order ?? 0);
     });
-    if (showSolved) return sorted;
-    return sorted.filter((i) => i.status === "open");
-  }, [issues, showSolved]);
+    let list = showSolved ? sorted : sorted.filter((i) => i.status === "open");
+    if (ownerFilter === "mine") {
+      list = list.filter((i) => ownerMatchesMine(i.owner, mineNames));
+    } else if (ownerFilter === "unassigned") {
+      list = list.filter((i) => !String(i.owner || "").trim());
+    }
+    return list;
+  }, [issues, showSolved, ownerFilter, mineNames]);
+
+  const ownerFilterCounts = useMemo(() => {
+    const base = showSolved ? issues : issues.filter((i) => i.status === "open");
+    return {
+      all: base.length,
+      mine: base.filter((i) => ownerMatchesMine(i.owner, mineNames)).length,
+      unassigned: base.filter((i) => !String(i.owner || "").trim()).length,
+    };
+  }, [issues, showSolved, mineNames]);
+
+  const openCount = useMemo(
+    () => issues.filter((i) => i.status === "open").length,
+    [issues],
+  );
 
   async function addIssue() {
     const description = newDesc.trim();
@@ -840,223 +1309,226 @@ function IssueSolverPanel({ eventId, occurrenceKey, issues, isHost, users, locat
   }
 
   return (
-    <div className="p-6">
-      <div className="mb-5">
-        <h2 className="text-2xl font-bold tracking-tight">Issue Solver</h2>
-        <p className="text-sm text-muted-foreground mt-1">
-          CEC — Clarify, Explore, Commit · 60 minutes
-        </p>
-      </div>
+    <div className="p-5 sm:p-6">
+      <PanelHeader
+        icon={Bug}
+        title="Issue Solver"
+        description="Clarify · Explore · Commit · about 60 minutes"
+        className="mb-4"
+      />
 
-      <div className="rounded-lg border bg-muted/30 p-4">
-        <div className="flex items-center justify-between mb-3 gap-3 flex-wrap">
-          <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Open Issues</div>
-          <label className="inline-flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
-            <Checkbox checked={showSolved} onCheckedChange={(v) => setShowSolved(!!v)} />
-            Show solved & dropped
-          </label>
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <h3 className="text-sm font-semibold tracking-tight text-foreground">
+            Open issues
+            <span className="ml-2 text-xs font-normal text-muted-foreground tabular-nums">
+              {openCount}
+            </span>
+          </h3>
+          <div className="flex items-center gap-2 flex-wrap">
+            <OwnerMineFilter
+              value={ownerFilter}
+              onChange={setOwnerFilter}
+              counts={ownerFilterCounts}
+            />
+            <label className="inline-flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+              <Checkbox
+                checked={showSolved}
+                onCheckedChange={(v) => setShowSolved(!!v)}
+                className="border-muted-foreground/35 shadow-none"
+              />
+              Show solved & dropped
+            </label>
+          </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b text-left text-xs uppercase tracking-wider text-muted-foreground">
-                <th className="pb-2 pr-3 font-semibold min-w-[200px]">Open Issue</th>
-                <th className="pb-2 pr-3 font-semibold w-28">Owner</th>
-                <th className="pb-2 pr-3 font-semibold w-28">Meeting Date</th>
-                <th className="pb-2 pr-3 font-semibold w-24">Status</th>
-                <th className="pb-2 pr-3 font-semibold min-w-[200px]">CEC</th>
-                <th className="pb-2 pr-3 font-semibold w-32">Decipher</th>
-                <th className="pb-2 font-semibold w-20" />
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {visibleIssues.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-8 text-center text-muted-foreground">
-                    No open issues — add one below.
-                  </td>
-                </tr>
-              ) : (
-                visibleIssues.map((issue) => {
-                  const isEditing = editingId === issue.id;
-                  const decipher = DECIPHER_OPTIONS.find((d) => d.value === issue.decipher_type);
-                  const cecStage = CEC_STAGES.find((s) => s.value === issue.ids_stage);
-                  return (
-                    <tr key={issue.id} className={issue.status === "solved" ? "opacity-60" : ""}>
-                      <td className="py-3 pr-3 align-top">
+        {visibleIssues.length === 0 ? (
+          <EmptyState
+            icon={Bug}
+            title={ownerFilter === "all" ? "No open issues" : "No issues for this filter"}
+            description={
+              ownerFilter === "all"
+                ? "Add a problem below, assign an owner, then move it through Clarify → Explore → Commit."
+                : "Try All, or assign yourself as owner on an issue."
+            }
+          />
+        ) : (
+          <div className="space-y-2">
+            {visibleIssues.map((issue) => {
+              const isEditing = editingId === issue.id;
+              const decipher = DECIPHER_OPTIONS.find((d) => d.value === issue.decipher_type);
+              const canCreateTodo = issue.decipher_type === "task" && issue.status === "open" && !issue.converted_todo_id;
+              const canCreateGem = issue.decipher_type === "rock" && issue.status === "open" && !issue.converted_rock_id;
+
+              return (
+                <div
+                  key={issue.id}
+                  className={cn(
+                    "rounded-xl bg-background ring-1 ring-black/[0.05] dark:ring-white/[0.08] overflow-hidden",
+                    issue.status === "solved" && "opacity-60",
+                  )}
+                >
+                  <div className="px-3 py-2.5 space-y-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide bg-primary/10 text-primary shrink-0">
+                        Issue
+                      </span>
+
+                      <div className="min-w-0 flex-1">
                         {isEditing ? (
-                          <Input value={editDesc} onChange={(e) => setEditDesc(e.target.value)} />
+                          <Input value={editDesc} onChange={(e) => setEditDesc(e.target.value)} className="h-8 rounded-lg" />
                         ) : (
-                          <span className="font-medium">{issue.description}</span>
+                          <h4 className="text-sm font-semibold text-foreground truncate leading-snug">{issue.description}</h4>
                         )}
-                      </td>
-                      <td className="py-3 pr-3 align-top">
+                      </div>
+
+                      <div className="flex items-center gap-0.5 shrink-0">
                         {isEditing ? (
-                          <Input value={editOwner} onChange={(e) => setEditOwner(e.target.value)} list="issue-owners" />
+                          <>
+                            <Button size="sm" className="h-7 rounded-md text-xs" onClick={() => saveEdit(issue)}>Save</Button>
+                            <Button size="sm" variant="ghost" className="h-7 rounded-md text-xs" onClick={() => setEditingId(null)}>Cancel</Button>
+                          </>
                         ) : (
-                          issue.owner || "—"
+                          <>
+                            {issue.converted_todo_id ? (
+                              <Button size="sm" variant="outline" className="h-7 rounded-md text-xs hidden sm:inline-flex px-2" onClick={() => onNavigateAgenda?.("todo-review")}>
+                                <ExternalLink className="h-3 w-3" />To-Do
+                              </Button>
+                            ) : null}
+                            {issue.converted_rock_id ? (
+                              <Button size="sm" variant="outline" className="h-7 rounded-md text-xs hidden sm:inline-flex px-2" onClick={() => onNavigateAgenda?.("rock-review")}>
+                                <ExternalLink className="h-3 w-3" />Gem
+                              </Button>
+                            ) : null}
+                            {isHost ? (
+                              <Button size="icon" variant="ghost" className="h-7 w-7 text-muted-foreground" onClick={() => startEdit(issue)} title="Edit">
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                            ) : null}
+                            {isHost ? (
+                              <Button size="icon" variant="ghost" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => removeIssue(issue)} title="Delete">
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            ) : null}
+                          </>
                         )}
-                      </td>
-                      <td className="py-3 pr-3 align-top text-muted-foreground whitespace-nowrap">
-                        {formatMeetingDate(issue.raised_occurrence_key)}
-                      </td>
-                      <td className="py-3 pr-3 align-top">
-                        <Select value={issue.status} onValueChange={(v) => setStatus(issue, v)}>
-                          <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            {Object.entries(ISSUE_STATUS_LABEL).map(([k, label]) => (
-                              <SelectItem key={k} value={k}>{label}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </td>
-                      <td className="py-3 pr-3 align-top">
-                        <div className="inline-flex rounded-md border bg-card p-0.5">
-                          {CEC_STAGES.map((s) => (
-                            <button
-                              key={s.value}
-                              type="button"
-                              title={s.hint}
-                              onClick={() => setIdsStage(issue, s.value)}
-                              className={`px-2 py-1 text-[11px] rounded transition-colors ${
-                                issue.ids_stage === s.value
-                                  ? "bg-primary text-primary-foreground"
-                                  : "text-muted-foreground hover:text-foreground hover:bg-accent"
-                              }`}
-                            >
-                              {s.label}
-                            </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
+                      {isEditing ? (
+                        <Input value={editOwner} onChange={(e) => setEditOwner(e.target.value)} list="issue-owners" className="h-7 w-28 text-xs" placeholder="Owner" />
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 font-medium text-foreground/80">
+                          <OwnerAvatar name={issue.owner} />
+                          {issue.owner || "Unassigned"}
+                        </span>
+                      )}
+                      <span className="text-border/80">·</span>
+                      <span className="tabular-nums">{formatMeetingDate(issue.raised_occurrence_key)}</span>
+                      <Select value={issue.status} onValueChange={(v) => setStatus(issue, v)}>
+                        <SelectTrigger className="h-7 w-[92px] text-xs rounded-md"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {Object.entries(ISSUE_STATUS_LABEL).map(([k, label]) => (
+                            <SelectItem key={k} value={k}>{label}</SelectItem>
                           ))}
-                        </div>
-                        {cecStage ? (
-                          <p className="text-[10px] text-muted-foreground mt-1 leading-tight max-w-[220px]">
-                            {cecStage.hint}
-                          </p>
-                        ) : null}
-                      </td>
-                      <td className="py-3 pr-3 align-top">
-                        <Select
-                          value={issue.decipher_type || ""}
-                          onValueChange={(v) => setDecipher(issue, v === "none" ? null : v)}
-                        >
-                          <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Type" /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="none">—</SelectItem>
-                            {DECIPHER_OPTIONS.map((d) => (
-                              <SelectItem key={d.value} value={d.value}>{d.label}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        {decipher && (
-                          <p className="text-[10px] text-muted-foreground mt-1 leading-tight">{decipher.hint.split(" — ")[0]}</p>
-                        )}
-                      </td>
-                      <td className="py-3 align-top">
-                        <div className="flex flex-col gap-1">
-                          {isEditing ? (
-                            <>
-                              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => saveEdit(issue)}>Save</Button>
-                              <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setEditingId(null)}>Cancel</Button>
-                            </>
-                          ) : (
-                            <>
-                              {issue.converted_todo_id ? (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="h-7 text-xs"
-                                  onClick={() => onNavigateAgenda?.("todo-review")}
-                                >
-                                  <ExternalLink className="h-3 w-3 mr-1" />
-                                  View To-Do
-                                </Button>
-                              ) : issue.decipher_type === "task" && issue.status === "open" ? (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="h-7 text-xs"
-                                  disabled={convertingId === issue.id}
-                                  onClick={() => convertToTodo(issue)}
-                                >
-                                  Create To-Do
-                                </Button>
-                              ) : null}
-                              {issue.converted_rock_id ? (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="h-7 text-xs"
-                                  onClick={() => onNavigateAgenda?.("rock-review")}
-                                >
-                                  <ExternalLink className="h-3 w-3 mr-1" />
-                                  View Gem
-                                </Button>
-                              ) : issue.decipher_type === "rock" && issue.status === "open" ? (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="h-7 text-xs"
-                                  disabled={convertingId === issue.id}
-                                  onClick={() => convertToRock(issue)}
-                                >
-                                  → Gem
-                                </Button>
-                              ) : null}
-                              {(isHost) && (
-                                <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => startEdit(issue)}>
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </Button>
-                              )}
-                              {isHost && (
-                                <Button size="icon" variant="ghost" className="h-7 w-7 text-destructive" onClick={() => removeIssue(issue)}>
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </Button>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                        </SelectContent>
+                      </Select>
+
+                      <span className="hidden sm:inline w-px h-4 bg-border/60 mx-0.5" />
+
+                      <div className="inline-flex rounded-md bg-muted/50 p-0.5" title="Discussion step">
+                        {CEC_STAGES.map((s) => (
+                          <button
+                            key={s.value}
+                            type="button"
+                            title={s.hint}
+                            onClick={() => setIdsStage(issue, s.value)}
+                            className={cn(
+                              "px-2 py-1 text-[11px] font-medium rounded transition-colors",
+                              issue.ids_stage === s.value
+                                ? "bg-background text-foreground shadow-sm ring-1 ring-black/[0.05]"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {s.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <Select
+                        value={issue.decipher_type || "none"}
+                        onValueChange={(v) => setDecipher(issue, v === "none" ? null : v)}
+                      >
+                        <SelectTrigger className="h-7 w-[118px] text-xs rounded-md" title={decipher?.hint || "Classify"}>
+                          <SelectValue placeholder="Classify" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">Not set</SelectItem>
+                          {DECIPHER_OPTIONS.map((d) => (
+                            <SelectItem key={d.value} value={d.value}>{d.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+
+                      {canCreateTodo ? (
+                        <Button size="sm" variant="secondary" className="h-7 text-xs px-2" disabled={convertingId === issue.id} onClick={() => convertToTodo(issue)}>
+                          Create To-Do
+                        </Button>
+                      ) : null}
+                      {canCreateGem ? (
+                        <Button size="sm" variant="secondary" className="h-7 text-xs px-2" disabled={convertingId === issue.id} onClick={() => convertToRock(issue)}>
+                          Create Gem
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         <datalist id="issue-owners">
           {ownerOptions.map((name) => <option key={name} value={name} />)}
         </datalist>
 
-        <div className="mt-4 grid grid-cols-1 md:grid-cols-[2fr_1fr_140px_auto] gap-2">
-          <Input
-            value={newDesc}
-            onChange={(e) => setNewDesc(e.target.value)}
-            placeholder="Open issue…"
-            onKeyDown={(e) => { if (e.key === "Enter") addIssue(); }}
-          />
-          <Input
-            value={newOwner}
-            onChange={(e) => setNewOwner(e.target.value)}
-            placeholder="Owner"
-            list="issue-owners"
-          />
-          <Select value={newDecipher || "none"} onValueChange={(v) => setNewDecipher(v === "none" ? "" : v)}>
-            <SelectTrigger className="h-9"><SelectValue placeholder="Decipher" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">Decipher type</SelectItem>
-              {DECIPHER_OPTIONS.map((d) => (
-                <SelectItem key={d.value} value={d.value}>{d.label}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button onClick={addIssue} disabled={adding}><Plus className="h-4 w-4 mr-1.5" />Add</Button>
+        <div className="rounded-xl bg-muted/25 p-3 sm:p-4 space-y-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Add an issue
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-[2fr_1fr_140px_auto] gap-2.5">
+            <Input
+              value={newDesc}
+              onChange={(e) => setNewDesc(e.target.value)}
+              placeholder="What's the issue?"
+              className="h-11 rounded-xl"
+              onKeyDown={(e) => { if (e.key === "Enter") addIssue(); }}
+            />
+            <Input
+              value={newOwner}
+              onChange={(e) => setNewOwner(e.target.value)}
+              placeholder="Owner"
+              list="issue-owners"
+              className="h-11 rounded-xl"
+            />
+            <Select value={newDecipher || "none"} onValueChange={(v) => setNewDecipher(v === "none" ? "" : v)}>
+              <SelectTrigger className="h-11 rounded-xl"><SelectValue placeholder="Classify" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">Classify later</SelectItem>
+                {DECIPHER_OPTIONS.map((d) => (
+                  <SelectItem key={d.value} value={d.value}>{d.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button className="h-11 rounded-xl px-5 font-semibold" onClick={addIssue} disabled={adding}>
+              <Plus className="h-4 w-4" />Add
+            </Button>
+          </div>
+          <p className="text-[11px] text-muted-foreground leading-relaxed">
+            Work issues with Clarify → Explore → Commit. Classify as Issue, To-Do, or Gem when ready — then create the To-Do or Gem from the card.
+          </p>
         </div>
-
-        <p className="mt-3 text-xs text-muted-foreground">
-          Anyone can add issues and work through CEC. Meeting date is set from this occurrence. Use Decipher to classify — convert To-Dos and Gems with the action buttons. Mark the issue Solved yourself when done.
-        </p>
       </div>
     </div>
   );
@@ -1081,7 +1553,94 @@ function findRatingForParticipant(ratings, user) {
   }) || null;
 }
 
-function ConcludePanel({ eventId, occurrenceKey, ratings, isHost = false, attendeeIds = [], users = [] }) {
+function ratingTone(score) {
+  if (score == null) return "How was this meeting?";
+  const r = Math.round(Number(score));
+  if (r >= 9) return "Excellent";
+  if (r >= 7) return "Great";
+  if (r >= 5) return "Solid";
+  if (r >= 3) return "Needs improvement";
+  return "Needs work";
+}
+
+function initialsFromName(name) {
+  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+/** Interactive / display star rating on Perfect 10 scale (1–10). */
+function StarRating({
+  value = 0,
+  onChange,
+  size = "md",
+  readOnly = false,
+  className,
+}) {
+  const [hover, setHover] = useState(0);
+  const display = hover || value || 0;
+  const iconClass = {
+    xs: "h-3 w-3",
+    sm: "h-4 w-4",
+    md: "h-7 w-7 sm:h-8 sm:w-8",
+    lg: "h-9 w-9 sm:h-10 sm:w-10",
+  }[size] || "h-7 w-7";
+
+  return (
+    <div
+      className={cn("inline-flex items-center gap-0.5", className)}
+      onMouseLeave={() => !readOnly && setHover(0)}
+      role={readOnly ? "img" : "radiogroup"}
+      aria-label={readOnly ? `Rating ${value} out of 10` : "Rate from 1 to 10 stars"}
+    >
+      {Array.from({ length: 10 }, (_, i) => {
+        const n = i + 1;
+        const filled = n <= display;
+        const star = (
+          <Star
+            className={cn(
+              iconClass,
+              "transition-colors duration-150",
+              filled
+                ? "fill-amber-400 text-amber-400 drop-shadow-[0_1px_1px_rgba(180,120,20,0.25)]"
+                : "fill-transparent text-muted-foreground/35",
+            )}
+            strokeWidth={filled ? 0 : 1.5}
+          />
+        );
+        if (readOnly) {
+          return (
+            <span key={n} className="inline-flex" aria-hidden>
+              {star}
+            </span>
+          );
+        }
+        return (
+          <button
+            key={n}
+            type="button"
+            role="radio"
+            aria-checked={value === n}
+            aria-label={`${n} out of 10`}
+            onMouseEnter={() => setHover(n)}
+            onFocus={() => setHover(n)}
+            onBlur={() => setHover(0)}
+            onClick={() => onChange?.(n)}
+            className={cn(
+              "rounded-md p-0.5 outline-none transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-amber-400/50",
+              value === n && "scale-110",
+            )}
+          >
+            {star}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ConcludePanel({ eventId, occurrenceKey, ratings, ratingsHistory = [], isHost = false, attendeeIds = [], users = [] }) {
   const [selfName, setSelfName] = useState("");
   const [selfKey, setSelfKey] = useState("");
   const [nameDraft, setNameDraft] = useState("");
@@ -1145,19 +1704,19 @@ function ConcludePanel({ eventId, occurrenceKey, ratings, isHost = false, attend
     return Math.round((sum / ratings.length) * 10) / 10;
   }, [ratings]);
 
-  const avgLabel = (() => {
-    if (avg === null) return "Awaiting ratings…";
-    const r = Math.round(avg);
-    if (r >= 9) return `${avg}/10 — Excellent! 🎉`;
-    if (r >= 7) return `${avg}/10 — Great meeting! 🎉`;
-    if (r >= 5) return `${avg}/10 — Solid meeting`;
-    if (r >= 3) return `${avg}/10 — Needs improvement`;
-    return `${avg}/10 — Needs work`;
-  })();
-
   const sortedRatings = useMemo(
     () => [...ratings].sort((a, b) => a.created_at.localeCompare(b.created_at)),
     [ratings],
+  );
+
+  const trendPoints = useMemo(
+    () => buildRatingTrendPoints(ratingsHistory),
+    [ratingsHistory],
+  );
+
+  const maxTrendAvg = useMemo(
+    () => Math.max(1, ...trendPoints.map((p) => p.avg)),
+    [trendPoints],
   );
 
   async function submitRating(value, reason) {
@@ -1189,7 +1748,7 @@ function ConcludePanel({ eventId, occurrenceKey, ratings, isHost = false, attend
       }).unwrap();
       setPendingRating(null);
       setReasonDraft("");
-      toast.success(selected.isSelf ? "Rating submitted" : `Rating saved for ${name}`);
+      toast.success(selected.isSelf ? "Thanks for your review!" : `Rating saved for ${name}`);
     } catch (err) {
       toast.error(apiError(err, "Failed to submit rating"));
     }
@@ -1197,7 +1756,7 @@ function ConcludePanel({ eventId, occurrenceKey, ratings, isHost = false, attend
 
   function openRatingDialog(value) {
     setPendingRating(value);
-    setReasonDraft(selectedRating?.rating === value ? (selectedRating.reason || "") : (selectedRating?.reason || ""));
+    setReasonDraft(selectedRating?.reason || "");
   }
 
   function closeRatingDialog() {
@@ -1218,129 +1777,234 @@ function ConcludePanel({ eventId, occurrenceKey, ratings, isHost = false, attend
   const ratingForOther = selected && !selected.isSelf;
 
   return (
-    <div className="p-6">
-      <div className="mb-5">
-        <h2 className="text-2xl font-bold tracking-tight">Conclude</h2>
-        <p className="text-sm text-muted-foreground mt-1">Wrap-up, cascade & rating · 5 minutes</p>
+    <div className="p-6 sm:p-8">
+      <PanelHeader
+        icon={Flag}
+        title="Conclude"
+        description="Leave a quick review, then cascade messaging · about 5 minutes"
+      />
+
+      {/* Score summary */}
+      <div className={cn(l10Surface, "p-6 sm:p-8")}>
+        <div className="flex flex-col items-center text-center gap-3">
+          {avg != null ? (
+            <>
+              <div className="flex items-end gap-2 leading-none">
+                <span className="text-5xl sm:text-6xl font-bold tracking-tight text-foreground tabular-nums">
+                  {avg.toFixed(1)}
+                </span>
+                <span className="pb-1.5 text-base text-muted-foreground">/ 10</span>
+              </div>
+              <StarRating value={Math.round(avg)} readOnly size="md" />
+              <p className="text-sm font-medium text-foreground">{ratingTone(avg)}</p>
+              <p className="text-xs text-muted-foreground">
+                Based on {ratings.length} {ratings.length === 1 ? "review" : "reviews"}
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="flex h-14 w-14 items-center justify-center rounded-full bg-amber-400/15 text-amber-500">
+                <Star className="h-7 w-7 fill-amber-400 text-amber-400" strokeWidth={0} />
+              </div>
+              <div className="text-lg font-semibold text-foreground">No reviews yet</div>
+              <p className="text-sm text-muted-foreground max-w-sm">
+                Tap the stars below to rate this meeting — just like a product review.
+              </p>
+            </>
+          )}
+        </div>
+
+        <div className="mt-8 mx-auto max-w-xl border-t border-border/50 pt-7">
+          {!selfName ? (
+            <div className="space-y-3">
+              <p className="text-sm font-medium text-center text-foreground">What&apos;s your name?</p>
+              <div className="flex gap-2">
+                <Input
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  placeholder="Enter your name to leave a review"
+                  className="h-11 rounded-xl"
+                  onKeyDown={(e) => { if (e.key === "Enter") saveName(); }}
+                />
+                <Button className={l10PrimaryBtn} onClick={saveName}>Continue</Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {isHost && participants.length > 1 ? (
+                <div className="space-y-1.5 max-w-sm mx-auto">
+                  <div className="text-xs font-medium text-muted-foreground text-center">Reviewing as</div>
+                  <Select value={selected?.key || ""} onValueChange={setSelectedKey}>
+                    <SelectTrigger className="w-full h-11 rounded-xl">
+                      <SelectValue placeholder="Select participant" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {participants.map((p) => (
+                        <SelectItem key={p.key} value={p.key}>
+                          {p.name}{p.isSelf ? " (you)" : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground text-center">
+                  Reviewing as <span className="font-medium text-foreground">{selfName}</span>
+                  {" · "}
+                  <button
+                    type="button"
+                    className="underline underline-offset-2 hover:text-foreground"
+                    onClick={() => { setSelfName(""); setSelfKey(""); setSelectedKey(""); }}
+                  >
+                    change
+                  </button>
+                </p>
+              )}
+
+              <div className="flex flex-col items-center gap-2">
+                <p className="text-sm font-semibold text-foreground">
+                  {selectedRating ? "Update your rating" : "Tap a star to rate"}
+                </p>
+                <StarRating
+                  value={selectedRating?.rating || 0}
+                  onChange={openRatingDialog}
+                  size="lg"
+                />
+                <div className="flex w-full max-w-md justify-between text-[11px] text-muted-foreground px-1">
+                  <span>Needs work</span>
+                  <span>Excellent</span>
+                </div>
+                {selectedRating ? (
+                  <p className="text-xs text-muted-foreground">
+                    Your score: <span className="font-semibold text-foreground">{selectedRating.rating}/10</span>
+                    {" · "}
+                    {ratingTone(selectedRating.rating)}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
-      <div className="rounded-lg border bg-muted/30 p-6">
-        <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-4">Rate this meeting (1–10)</div>
-        <div className="text-center">
-          <div className="text-2xl font-bold text-primary mb-6">{avgLabel}</div>
-          <div className="flex items-center justify-center flex-wrap gap-2 mb-2">
-            {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => {
-              const isAvg = avg !== null && Math.round(avg) === n;
+
+      {/* Reviews */}
+      <div className="mt-6">
+        <div className="flex items-baseline justify-between gap-3 mb-3 px-0.5">
+          <h3 className="text-sm font-semibold text-foreground">Reviews</h3>
+          {sortedRatings.length > 0 ? (
+            <span className="text-xs text-muted-foreground tabular-nums">{sortedRatings.length}</span>
+          ) : null}
+        </div>
+
+        {sortedRatings.length === 0 ? (
+          <div className={cn(l10Surface, "p-8")}>
+            <EmptyState
+              icon={Star}
+              title="Waiting for the first review"
+              description="When someone rates this meeting, their stars and note will show up here."
+            />
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {sortedRatings.map((r) => (
+              <article
+                key={r.id}
+                className={cn(l10Inset, "bg-card p-4 sm:p-5 flex gap-3 items-start")}
+              >
+                <div
+                  className="shrink-0 h-10 w-10 rounded-full bg-amber-400/15 text-amber-800 dark:text-amber-200 flex items-center justify-center text-xs font-bold"
+                  aria-hidden
+                >
+                  {initialsFromName(r.rater_name)}
+                </div>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="text-sm font-semibold text-foreground truncate">{r.rater_name}</span>
+                    <span className="text-xs text-muted-foreground tabular-nums">{r.rating}/10</span>
+                  </div>
+                  <StarRating value={r.rating} readOnly size="sm" />
+                  {r.reason ? (
+                    <p className="text-sm text-muted-foreground leading-relaxed pt-0.5">
+                      &ldquo;{r.reason}&rdquo;
+                    </p>
+                  ) : null}
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {trendPoints.length > 0 ? (
+        <div className={cn(l10Surface, "mt-6 p-4 sm:p-5")}>
+          <SectionLabel>Meeting score trend</SectionLabel>
+          <div className="space-y-3 mt-1">
+            {trendPoints.map((p) => {
+              const isCurrent = p.key === occurrenceKey || sameScorecardDay(p.key, occurrenceKey);
               return (
-                <div key={n} className={`h-12 w-12 rounded-full border-2 flex items-center justify-center text-base font-semibold transition ${isAvg ? "bg-primary text-primary-foreground border-primary scale-110" : "border-border text-foreground bg-card"}`}>
-                  {n}
+                <div
+                  key={p.key}
+                  className={cn(
+                    "flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 rounded-xl px-3 py-2.5",
+                    isCurrent && "bg-amber-400/10",
+                  )}
+                >
+                  <div className="sm:w-36 shrink-0 flex items-center gap-2">
+                    <span className={cn("text-sm", isCurrent ? "font-semibold text-foreground" : "text-muted-foreground")}>
+                      {p.label}
+                    </span>
+                    {isCurrent ? (
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                        Now
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <StarRating value={Math.round(p.avg)} readOnly size="xs" />
+                    <span className="text-sm font-semibold tabular-nums w-8">{p.avg.toFixed(1)}</span>
+                  </div>
+                  <div className="flex-1 h-2 rounded-full bg-muted overflow-hidden min-w-[80px]">
+                    <div
+                      className={cn("h-full rounded-full", isCurrent ? "bg-amber-400" : "bg-amber-400/55")}
+                      style={{ width: `${(p.avg / maxTrendAvg) * 100}%` }}
+                    />
+                  </div>
                 </div>
               );
             })}
           </div>
-          <div className="flex items-center justify-between max-w-md mx-auto text-xs text-muted-foreground px-2">
-            <span>Needs Work</span>
-            <span>Excellent</span>
-          </div>
         </div>
-        {!selfName ? (
-          <div className="mt-6 max-w-md mx-auto rounded-md border bg-card p-4">
-            <label className="text-xs font-medium text-muted-foreground">Your name</label>
-            <div className="flex gap-2 mt-1.5">
-              <Input value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} placeholder="Enter your name to rate" onKeyDown={(e) => { if (e.key === "Enter") saveName(); }} />
-              <Button onClick={saveName}>Save</Button>
-            </div>
-          </div>
-        ) : (
-          <div className="mt-6 max-w-md mx-auto">
-            {isHost && participants.length > 1 ? (
-              <div className="mb-3 space-y-1.5">
-                <div className="text-xs text-muted-foreground text-center">Rating as</div>
-                <Select value={selected?.key || ""} onValueChange={setSelectedKey}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue placeholder="Select participant" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {participants.map((p) => (
-                      <SelectItem key={p.key} value={p.key}>
-                        {p.name}{p.isSelf ? " (you)" : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            ) : (
-              <div className="text-xs text-muted-foreground text-center mb-2">
-                Rating as <span className="font-medium text-foreground">{selfName}</span>
-                {" · "}
-                <button type="button" className="underline hover:text-foreground" onClick={() => { setSelfName(""); setSelfKey(""); setSelectedKey(""); }}>change</button>
-              </div>
-            )}
-            <div className="flex items-center justify-center flex-wrap gap-1.5">
-              {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => {
-                const selectedScore = selectedRating?.rating === n;
-                return (
-                  <button key={n} type="button" onClick={() => openRatingDialog(n)} className={`h-9 w-9 rounded-full border text-sm font-medium transition ${selectedScore ? "bg-primary text-primary-foreground border-primary" : "bg-card hover:bg-accent border-border"}`}>
-                    {n}
-                  </button>
-                );
-              })}
-            </div>
-            {selectedRating?.reason ? (
-              <p className="mt-3 text-sm text-muted-foreground text-center leading-relaxed">"{selectedRating.reason}"</p>
-            ) : null}
-          </div>
-        )}
-      </div>
-      <div className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-        {sortedRatings.length === 0 ? (
-          <div className="col-span-full rounded-md border bg-card p-6 text-sm text-muted-foreground text-center">No ratings yet — be the first.</div>
-        ) : (
-          sortedRatings.map((r) => (
-            <div key={r.id} className="rounded-lg border bg-muted/30 p-4">
-              <div className="text-sm text-muted-foreground text-center mb-3">{r.rater_name}</div>
-              <div className="flex items-center justify-center flex-wrap gap-1">
-                {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => {
-                  const selectedScore = r.rating === n;
-                  return (
-                    <div key={n} className={`h-7 w-7 rounded-full border flex items-center justify-center text-xs ${selectedScore ? "bg-primary text-primary-foreground border-primary" : "border-border/60 text-muted-foreground"}`}>
-                      {n}
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="text-center text-3xl font-bold text-primary mt-3">{r.rating}</div>
-              {r.reason ? (
-                <p className="mt-3 text-sm text-muted-foreground text-center leading-relaxed">"{r.reason}"</p>
-              ) : null}
-            </div>
-          ))
-        )}
-      </div>
+      ) : null}
+
       <Dialog open={pendingRating !== null} onOpenChange={(open) => { if (!open) closeRatingDialog(); }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {ratingForOther
-                ? `Rate for ${selected?.name}: ${pendingRating}/10`
-                : `Why did you rate this meeting ${pendingRating}/10?`}
+              {ratingForOther ? `Review for ${selected?.name}` : "Write a short review"}
             </DialogTitle>
             <DialogDescription>
               {ratingForOther
-                ? `Add or update the rating and review on behalf of ${selected?.name}.`
-                : "Share what went well or what could be improved. This helps the team run better meetings."}
+                ? `Save the score and a note on behalf of ${selected?.name}.`
+                : "A sentence or two helps the team improve the next meeting."}
             </DialogDescription>
           </DialogHeader>
+          <div className="flex flex-col items-center gap-2 py-1">
+            <StarRating value={pendingRating || 0} readOnly size="md" />
+            <p className="text-sm font-medium text-foreground">
+              {pendingRating}/10 · {ratingTone(pendingRating)}
+            </p>
+          </div>
           <Textarea
             value={reasonDraft}
             onChange={(e) => setReasonDraft(e.target.value)}
-            placeholder={ratingForOther ? `Review for ${selected?.name}…` : "Tell us why you gave this rating…"}
+            placeholder={ratingForOther ? `What should we know about ${selected?.name}'s rating?` : "What went well? What could be better?"}
             rows={4}
             autoFocus
           />
           <DialogFooter>
             <Button variant="outline" onClick={closeRatingDialog}>Cancel</Button>
             <Button onClick={() => submitRating(pendingRating, reasonDraft)}>
-              {ratingForOther ? "Save rating" : "Submit rating"}
+              {ratingForOther ? "Save review" : "Submit review"}
             </Button>
           </DialogFooter>
         </DialogContent>

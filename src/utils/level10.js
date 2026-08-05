@@ -259,6 +259,9 @@ export function filterScorecardColumnsByRange(columns, range, opts = {}) {
     let idx = -1;
     if (opts.focusKey) {
       idx = columns.findIndex((c) => c.key === opts.focusKey || sameScorecardDay(c.key, opts.focusKey));
+      if (idx < 0) {
+        idx = columns.findIndex((c) => occurrenceInScorecardWeek(opts.focusKey, c.date || c.key));
+      }
     }
     if (idx < 0 && opts.focusDate) {
       const t = opts.focusDate.getTime();
@@ -272,6 +275,22 @@ export function filterScorecardColumnsByRange(columns, range, opts = {}) {
     if (idx < 0) idx = columns.length - 1;
     return idx;
   };
+
+  if (range === "rolling12" || range === "rolling13") {
+    const count = range === "rolling12" ? 12 : 13;
+    const idx = findFocusIndex();
+    const start = Math.max(0, idx - (count - 1));
+    const end = Math.min(columns.length, idx + 1);
+    return columns.slice(start, end);
+  }
+
+  if (range === "custom" && opts.fromDate && opts.toDate) {
+    const from = new Date(opts.fromDate);
+    const to = new Date(opts.toDate);
+    from.setHours(0, 0, 0, 0);
+    to.setHours(23, 59, 59, 999);
+    return columns.filter((col) => col.date >= from && col.date <= to);
+  }
 
   if (range === "recent" || !range) {
     const count = Math.max(1, opts.recentCount ?? 5);
@@ -296,6 +315,9 @@ export function filterScorecardColumnsByRange(columns, range, opts = {}) {
 
 export function scorecardRangeLabel(range, year) {
   if (range === "recent" || !range) return "recent weeks";
+  if (range === "rolling12") return `rolling 12 weeks · ${year}`;
+  if (range === "rolling13") return `rolling 13 weeks · ${year}`;
+  if (range === "custom") return `custom range · ${year}`;
   if (range === "all") return `near this meeting · ${year}`;
   return `Q${range} ${year}`;
 }
@@ -395,9 +417,22 @@ export function findMonthlyValue(valueMap, year, month) {
   return null;
 }
 
-export function scorecardCellStatus(actual, goal) {
+export function scorecardCellStatus(actual, goal, op = "gte") {
   if (actual == null || goal == null) return "none";
-  return Number(actual) >= Number(goal) ? "on" : "off";
+  const a = Number(actual);
+  const g = Number(goal);
+  if (Number.isNaN(a) || Number.isNaN(g)) return "none";
+  switch (op) {
+    case "lte":
+      return a <= g ? "on" : "off";
+    case "gt":
+      return a > g ? "on" : "off";
+    case "lt":
+      return a < g ? "on" : "off";
+    case "gte":
+    default:
+      return a >= g ? "on" : "off";
+  }
 }
 
 export function scorecardSumAvg(nums) {
@@ -408,17 +443,60 @@ export function scorecardSumAvg(nums) {
 }
 
 /** % of periods that met goal (on track). */
-export function scorecardWinRate(points, goal) {
+export function scorecardWinRate(points, goal, op = "gte") {
   if (goal == null) return null;
   let scored = 0;
   let wins = 0;
   for (const p of points) {
     if (p.actual == null) continue;
     scored += 1;
-    if (scorecardCellStatus(p.actual, goal) === "on") wins += 1;
+    if (scorecardCellStatus(p.actual, goal, op) === "on") wins += 1;
   }
   if (scored === 0) return null;
   return (wins / scored) * 100;
+}
+
+export function goalOperatorLabel(op) {
+  switch (op) {
+    case "lte":
+      return "≤";
+    case "gt":
+      return ">";
+    case "lt":
+      return "<";
+    case "gte":
+    default:
+      return "≥";
+  }
+}
+
+/** Average rating per occurrence_key for conclude trends. */
+export function buildRatingTrendPoints(ratingsHistory = []) {
+  const byOcc = new Map();
+  for (const r of ratingsHistory) {
+    const key = r.occurrence_key || "default";
+    let bucket = byOcc.get(key);
+    if (!bucket) {
+      bucket = { key, ratings: [], date: parseOccurrenceDate(key) };
+      byOcc.set(key, bucket);
+    }
+    bucket.ratings.push(Number(r.rating));
+  }
+  return Array.from(byOcc.values())
+    .map((b) => ({
+      key: b.key,
+      date: b.date,
+      avg: b.ratings.reduce((a, n) => a + n, 0) / b.ratings.length,
+      count: b.ratings.length,
+      label: b.date
+        ? b.date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
+        : b.key,
+    }))
+    .sort((a, b) => {
+      const at = a.date?.getTime() ?? 0;
+      const bt = b.date?.getTime() ?? 0;
+      return at - bt;
+    });
 }
 
 function resolvePointActual(valueMap, colKey) {
@@ -456,7 +534,7 @@ export function buildScorecardYearWeekPoints({
         label: col.label,
         date: col.date,
         actual,
-        status: scorecardCellStatus(actual, measurable.goal),
+        status: scorecardCellStatus(actual, measurable.goal, measurable.goal_operator || "gte"),
         isCurrent: focus ? col.month === focus.getMonth() && year === focus.getFullYear() : false,
       };
     });
@@ -473,7 +551,7 @@ export function buildScorecardYearWeekPoints({
       dateLabel: formatScorecardWeekLabel(col.date),
       date: col.date,
       actual,
-      status: scorecardCellStatus(actual, measurable.goal),
+      status: scorecardCellStatus(actual, measurable.goal, measurable.goal_operator || "gte"),
       isCurrent: sameScorecardDay(col.key, occurrenceKey),
     };
   });
@@ -564,7 +642,7 @@ export function buildScorecardSparklinePoints({
         label: col.label,
         date: col.date,
         actual,
-        status: scorecardCellStatus(actual, measurable.goal),
+        status: scorecardCellStatus(actual, measurable.goal, measurable.goal_operator || "gte"),
         isCurrent: col.month === focus.getMonth() && year === focus.getFullYear(),
       };
     });
@@ -595,7 +673,7 @@ export function buildScorecardSparklinePoints({
       label: col.label,
       date: col.date,
       actual,
-      status: scorecardCellStatus(actual, measurable.goal),
+      status: scorecardCellStatus(actual, measurable.goal, measurable.goal_operator || "gte"),
       isCurrent: sameScorecardDay(col.key, occurrenceKey),
     };
   });

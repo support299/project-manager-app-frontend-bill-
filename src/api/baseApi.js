@@ -55,6 +55,8 @@ export const tagTypes = [
   "File",
   "Level10Event",
   "Level10Meeting",
+  "Level10Overview",
+  "Level10Activity",
   "TaskHistory",
   "OfficeTodo",
 ];

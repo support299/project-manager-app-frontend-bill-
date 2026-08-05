@@ -151,6 +151,63 @@ export const level10Api = baseApi.injectEndpoints({
         { type: "Level10Meeting", id: eventId },
       ],
     }),
+    createLevel10MeasurableValueEntry: builder.mutation({
+      query: ({ eventId, measurableId, ...body }) => ({
+        url: `/level10/events/${eventId}/measurables/${measurableId}/entries/`,
+        method: "POST",
+        body,
+      }),
+      transformResponse: (response) => unwrap(response),
+      invalidatesTags: (_r, _e, { eventId }) => [
+        { type: "Level10Meeting", id: eventId },
+        { type: "Level10Overview", id: "LIST" },
+      ],
+    }),
+    updateLevel10MeasurableValueEntry: builder.mutation({
+      query: ({ eventId, measurableId, entryId, ...body }) => ({
+        url: `/level10/events/${eventId}/measurables/${measurableId}/entries/${entryId}/`,
+        method: "PATCH",
+        body,
+      }),
+      transformResponse: (response) => unwrap(response),
+      invalidatesTags: (_r, _e, { eventId }) => [
+        { type: "Level10Meeting", id: eventId },
+      ],
+    }),
+    deleteLevel10MeasurableValueEntry: builder.mutation({
+      query: ({ eventId, measurableId, entryId }) => ({
+        url: `/level10/events/${eventId}/measurables/${measurableId}/entries/${entryId}/`,
+        method: "DELETE",
+      }),
+      invalidatesTags: (_r, _e, { eventId }) => [
+        { type: "Level10Meeting", id: eventId },
+        { type: "Level10Overview", id: "LIST" },
+      ],
+    }),
+    getLevel10Overview: builder.query({
+      query: (params = {}) => ({
+        url: "/level10/overview/",
+        params,
+      }),
+      transformResponse: (response) => unwrap(response),
+      providesTags: [{ type: "Level10Overview", id: "LIST" }],
+    }),
+    getLevel10Activity: builder.query({
+      query: (params = {}) => ({
+        url: "/level10/activity/",
+        params,
+      }),
+      transformResponse: (response) => unwrap(response),
+      providesTags: [{ type: "Level10Activity", id: "LIST" }],
+    }),
+    getLevel10Report: builder.query({
+      query: ({ eventId, type = "scorecard", export: exportFmt = "json" }) => ({
+        url: `/level10/events/${eventId}/report/`,
+        // "export" not "format" — DRF reserves format= for renderers
+        params: { type, export: exportFmt },
+      }),
+      transformResponse: (response) => unwrap(response),
+    }),
     createLevel10Rock: builder.mutation({
       query: ({ eventId, occurrence_key, ...body }) => ({
         url: `/level10/events/${eventId}/rocks/`,
@@ -160,6 +217,7 @@ export const level10Api = baseApi.injectEndpoints({
       transformResponse: (response) => unwrap(response),
       invalidatesTags: (_r, _e, { eventId }) => [
         { type: "Level10Meeting", id: eventId },
+        { type: "Level10Overview", id: "LIST" },
       ],
     }),
     updateLevel10Rock: builder.mutation({
@@ -207,6 +265,37 @@ export const level10Api = baseApi.injectEndpoints({
     deleteLevel10RockNote: builder.mutation({
       query: ({ eventId, rockId, noteId, occurrence_key }) => ({
         url: `/level10/events/${eventId}/rocks/${rockId}/notes/${noteId}/`,
+        method: "DELETE",
+      }),
+      invalidatesTags: (_r, _e, { eventId }) => [
+        { type: "Level10Meeting", id: eventId },
+      ],
+    }),
+    createLevel10RockSubtask: builder.mutation({
+      query: ({ eventId, rockId, occurrence_key, ...body }) => ({
+        url: `/level10/events/${eventId}/rocks/${rockId}/subtasks/`,
+        method: "POST",
+        body,
+      }),
+      transformResponse: (response) => unwrap(response),
+      invalidatesTags: (_r, _e, { eventId }) => [
+        { type: "Level10Meeting", id: eventId },
+      ],
+    }),
+    updateLevel10RockSubtask: builder.mutation({
+      query: ({ eventId, rockId, subtaskId, occurrence_key, ...body }) => ({
+        url: `/level10/events/${eventId}/rocks/${rockId}/subtasks/${subtaskId}/`,
+        method: "PATCH",
+        body,
+      }),
+      transformResponse: (response) => unwrap(response),
+      invalidatesTags: (_r, _e, { eventId }) => [
+        { type: "Level10Meeting", id: eventId },
+      ],
+    }),
+    deleteLevel10RockSubtask: builder.mutation({
+      query: ({ eventId, rockId, subtaskId, occurrence_key }) => ({
+        url: `/level10/events/${eventId}/rocks/${rockId}/subtasks/${subtaskId}/`,
         method: "DELETE",
       }),
       invalidatesTags: (_r, _e, { eventId }) => [
@@ -294,12 +383,21 @@ export const {
   useUpdateLevel10MeasurableMutation,
   useDeleteLevel10MeasurableMutation,
   useUpsertLevel10MeasurableValueMutation,
+  useCreateLevel10MeasurableValueEntryMutation,
+  useUpdateLevel10MeasurableValueEntryMutation,
+  useDeleteLevel10MeasurableValueEntryMutation,
+  useGetLevel10OverviewQuery,
+  useGetLevel10ActivityQuery,
+  useLazyGetLevel10ReportQuery,
   useCreateLevel10RockMutation,
   useUpdateLevel10RockMutation,
   useDeleteLevel10RockMutation,
   useUpsertLevel10RockStatusMutation,
   useCreateLevel10RockNoteMutation,
   useDeleteLevel10RockNoteMutation,
+  useCreateLevel10RockSubtaskMutation,
+  useUpdateLevel10RockSubtaskMutation,
+  useDeleteLevel10RockSubtaskMutation,
   useCreateLevel10HeadlineMutation,
   useDeleteLevel10HeadlineMutation,
   useCreateLevel10IssueMutation,

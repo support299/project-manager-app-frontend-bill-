@@ -15,6 +15,7 @@ import {
   Users,
   Check,
   Play,
+  LayoutDashboard,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -235,6 +236,11 @@ export function Level10Page() {
             <Video className="h-5 w-5" />Perfect 10 Meeting
           </h1>
           <div className="ml-auto flex items-center gap-2">
+            <Link to="/level10/overview">
+              <Button size="sm" variant="outline">
+                <LayoutDashboard className="h-4 w-4 mr-1.5" />Overview
+              </Button>
+            </Link>
             {session.isSuperAdmin && !session.locationLocked && locations.length > 0 && (
               <Select value={selectedLocationRowId ?? ""} onValueChange={setSelectedLocationRowId}>
                 <SelectTrigger className="h-9 w-[200px]">
