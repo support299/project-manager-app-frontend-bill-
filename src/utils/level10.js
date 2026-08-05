@@ -124,6 +124,74 @@ export function parseOccurrenceDate(occurrenceKey) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+/**
+ * Resolve today's occurrence if any, else the next upcoming instance.
+ * Returns null when the series/one-off has no remaining occurrences (ended).
+ * Does not fall back to past meetings — use getMeetingOccurrenceForLink for gem links.
+ */
+export function getNextUpcomingOccurrence(event, now = new Date()) {
+  if (!event?.starts_at) return null;
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+  const skip = new Set((event.exception_dates || []).map((d) => new Date(d).getTime()));
+
+  if (!event.recurrence || event.recurrence === "none") {
+    const base = new Date(event.starts_at);
+    if (Number.isNaN(base.getTime()) || skip.has(base.getTime())) return null;
+    const day = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+    if (day < startOfToday) return null;
+    return { date: base, occurrenceKey: occurrenceKeyFromDate(base) };
+  }
+
+  const rangeEnd = new Date(startOfToday);
+  rangeEnd.setFullYear(rangeEnd.getFullYear() + 2);
+  const upcoming = expandEvent(event, startOfToday, rangeEnd);
+  if (upcoming.length === 0) return null;
+
+  const first = upcoming[0];
+  return { date: first.date, occurrenceKey: occurrenceKeyFromDate(first.date) };
+}
+
+/**
+ * Occurrence for meeting links: prefer today/next, else last past, else series start.
+ * Keeps gem/scorecard "Open" working after a series ends.
+ */
+export function getMeetingOccurrenceForLink(event, now = new Date()) {
+  const next = getNextUpcomingOccurrence(event, now);
+  if (next) return next;
+  if (!event?.starts_at) return null;
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+  const skip = new Set((event.exception_dates || []).map((d) => new Date(d).getTime()));
+
+  if (!event.recurrence || event.recurrence === "none") {
+    const base = new Date(event.starts_at);
+    if (Number.isNaN(base.getTime()) || skip.has(base.getTime())) return null;
+    return { date: base, occurrenceKey: occurrenceKeyFromDate(base) };
+  }
+
+  const pastStart = new Date(startOfToday);
+  pastStart.setFullYear(pastStart.getFullYear() - 2);
+  const pastEnd = new Date(startOfToday.getTime() - 1);
+  const past = expandEvent(event, pastStart, pastEnd);
+  if (past.length > 0) {
+    const last = past[past.length - 1];
+    return { date: last.date, occurrenceKey: occurrenceKeyFromDate(last.date) };
+  }
+
+  const base = new Date(event.starts_at);
+  if (Number.isNaN(base.getTime()) || skip.has(base.getTime())) return null;
+  return { date: base, occurrenceKey: occurrenceKeyFromDate(base) };
+}
+
+/** Meeting page path — pins recurring series to today/next when available. */
+export function meetingPathForEvent(event, now = new Date()) {
+  if (!event?.id) return "/level10";
+  const occ = getMeetingOccurrenceForLink(event, now);
+  if (!occ) return `/level10/${event.id}`;
+  return `/level10/${event.id}?occ=${encodeURIComponent(occ.occurrenceKey)}`;
+}
+
 /** Compare occurrence keys / dates by local calendar day (ignores time / ISO ms drift). */
 export function sameScorecardDay(a, b) {
   const da = a instanceof Date ? a : parseOccurrenceDate(a);

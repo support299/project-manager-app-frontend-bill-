@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import {
-  ArrowLeft,
   Play,
   Pause,
   RotateCcw,
@@ -74,6 +73,7 @@ import {
 } from "@/components/level10/level10Ui.jsx";
 import { OfficeTodosPanel } from "@/components/OfficeTodosPanel.jsx";
 import { Level10ActivityFeed } from "@/components/level10/Level10ActivityFeed.jsx";
+import { Level10MeetingNavLinks } from "@/components/level10/Level10NavBar.jsx";
 import { useCreateOfficeTodoMutation } from "@/api/officeTodosApi.js";
 import { Button } from "@/components/ui/Button.jsx";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs.jsx";
@@ -405,13 +405,17 @@ export function Level10MeetingPage() {
         <div className="max-w-[1600px] mx-auto px-4 py-3.5">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="min-w-0 flex-1">
-              <Link
-                to="/level10"
-                className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors mb-1.5"
-              >
-                <ArrowLeft className="h-4 w-4" />
-                Meetings
-              </Link>
+              <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                <Link
+                  to="/level10"
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold tracking-tight text-foreground hover:opacity-90"
+                >
+                  <Video className="h-4 w-4 text-primary" strokeWidth={1.75} />
+                  Perfect 10
+                </Link>
+                <span className="text-muted-foreground/40">·</span>
+                <Level10MeetingNavLinks />
+              </div>
               <h1 className="text-2xl sm:text-[1.75rem] font-bold tracking-tight text-foreground leading-tight truncate">
                 {event?.title || (loading ? "Loading…" : "—")}
               </h1>

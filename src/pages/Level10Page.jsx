@@ -15,7 +15,6 @@ import {
   Users,
   Check,
   Play,
-  LayoutDashboard,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -28,6 +27,7 @@ import {
 import { useGetLocationUsersQuery } from "@/api/locationsApi.js";
 import { useSession } from "@/hooks/useSession.js";
 import { useLocations } from "@/hooks/useLocations.js";
+import { Level10NavBar } from "@/components/level10/Level10NavBar.jsx";
 import { Button } from "@/components/ui/Button.jsx";
 import { Input } from "@/components/ui/Input.jsx";
 import { Label } from "@/components/ui/Label.jsx";
@@ -230,45 +230,27 @@ export function Level10Page() {
 
   return (
     <div className="min-h-screen bg-background">
-      <div className="border-b bg-card">
-        <div className="max-w-[1600px] mx-auto px-4 py-3 flex items-center gap-3">
-          <h1 className="text-lg font-semibold flex items-center gap-2">
-            <Video className="h-5 w-5" />Perfect 10 Meeting
-          </h1>
-          <div className="ml-auto flex items-center gap-2">
-            <Link to="/level10/overview">
-              <Button size="sm" variant="outline">
-                <LayoutDashboard className="h-4 w-4 mr-1.5" />Overview
-              </Button>
-            </Link>
-            {session.isSuperAdmin && !session.locationLocked && locations.length > 0 && (
-              <Select value={selectedLocationRowId ?? ""} onValueChange={setSelectedLocationRowId}>
-                <SelectTrigger className="h-9 w-[200px]">
-                  <SelectValue placeholder="Select location" />
-                </SelectTrigger>
-                <SelectContent>
-                  {locations.map((l) => (
-                    <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-            <Button
-              size="sm"
-              onClick={() => {
-                if (!locId) {
-                  toast.error("Select a location before creating an event.");
-                  return;
-                }
-                setEditing(null);
-                setOpenNew(true);
-              }}
-            >
-              <Plus className="h-4 w-4 mr-1.5" />New Event
-            </Button>
-          </div>
-        </div>
-      </div>
+      <Level10NavBar
+        active="calendar"
+        selectedLocationRowId={selectedLocationRowId}
+        onLocationChange={setSelectedLocationRowId}
+        actions={
+          <Button
+            size="sm"
+            onClick={() => {
+              if (!locId) {
+                toast.error("Select a location before creating an event.");
+                return;
+              }
+              setEditing(null);
+              setOpenNew(true);
+            }}
+          >
+            <Plus className="mr-1.5 h-4 w-4" />
+            New Event
+          </Button>
+        }
+      />
 
       <div className="max-w-[1600px] mx-auto px-4 py-4 grid grid-cols-1 lg:grid-cols-[1fr_380px] gap-4">
         <div className="rounded-lg border bg-card p-3">
