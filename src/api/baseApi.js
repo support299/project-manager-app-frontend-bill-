@@ -59,6 +59,8 @@ export const tagTypes = [
   "Level10Activity",
   "TaskHistory",
   "OfficeTodo",
+  "Notification",
+  "NotificationCount",
 ];
 
 export const baseApi = createApi({

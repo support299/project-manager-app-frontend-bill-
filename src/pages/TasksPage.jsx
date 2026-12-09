@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   Plus,
   Search,
@@ -48,6 +48,7 @@ import { TaskDetail } from "@/components/TaskDetail.jsx";
 import { ProjectDialog } from "@/components/ProjectDialog.jsx";
 import { CalendarView } from "@/components/CalendarView.jsx";
 import { BoardView } from "@/components/BoardView.jsx";
+import { NotificationBell } from "@/components/NotificationBell.jsx";
 import { useSession } from "@/hooks/useSession.js";
 import { useCustomStatuses } from "@/hooks/useCustomStatuses.js";
 import { STATUSES, STATUS_LABEL, PRIORITIES, PRIORITY_LABEL } from "@/theme/status.js";
@@ -107,6 +108,22 @@ export function TasksPage() {
   const [editingProject, setEditingProject] = useState(null);
   const [stack, setStack] = useState([]);
   const activeId = stack[stack.length - 1] ?? null;
+
+  // Deep link from a notification: /?task=<id> opens that task's detail panel.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedTaskId = searchParams.get("task");
+  useEffect(() => {
+    if (!linkedTaskId) return;
+    setStack([linkedTaskId]);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("task");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [linkedTaskId, setSearchParams]);
   const [q, setQ] = useState("");
   const [view, setView] = useState("board");
   const [calMonth, setCalMonth] = useState(() => {
@@ -325,6 +342,7 @@ export function TasksPage() {
               <p className="text-sm text-muted-foreground mt-1">A clean workspace for your product work.</p>
             </div>
             <div className="flex items-center gap-2">
+              <NotificationBell module="projects" />
               {session.isSuperAdmin && (
                 <Link to="/admin">
                   <Button variant="outline" size="sm" className="h-9">

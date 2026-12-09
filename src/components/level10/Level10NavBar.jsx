@@ -11,6 +11,7 @@ import {
   SelectValue,
 } from "@/components/ui/Select.jsx";
 import { cn } from "@/utils/cn.js";
+import { NotificationBell } from "@/components/NotificationBell.jsx";
 
 /**
  * Shared Perfect 10 top bar — Overview + Calendar tabs, location, page actions.
@@ -90,6 +91,7 @@ export function Level10NavBar({
               </SelectContent>
             </Select>
           ) : null}
+          <NotificationBell module="perfect10" />
           {actions}
         </div>
       </div>
@@ -113,6 +115,7 @@ export function Level10MeetingNavLinks({ className }) {
           Calendar
         </Button>
       </Link>
+      <NotificationBell module="perfect10" className="ml-1 h-8 w-8" />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { configureStore } from "@reduxjs/toolkit";
+import { setupListeners } from "@reduxjs/toolkit/query";
 import { baseApi } from "@/api/index.js";
 import { ghlApi } from "@/api/ghlApi.js";
 import authReducer from "@/store/authSlice.js";
@@ -18,3 +19,7 @@ export function createAppStore() {
 }
 
 export const store = createAppStore();
+
+// Tracks window focus/online state so polling pauses in background tabs
+// (used by the notification bell's skipPollingIfUnfocused / refetchOnFocus).
+setupListeners(store.dispatch);
