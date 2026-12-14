@@ -25,7 +25,7 @@ function timeAgo(iso) {
 
 /**
  * Notification bell for one app module.
- * Polls the unread count every 30s (paused while the tab is hidden) and loads
+ * Polls the unread count every 10s (paused while the tab is hidden) and loads
  * the list only when opened. Each GHL custom menu link passes its own module,
  * so Projects and Perfect 10 never show each other's notifications.
  *
@@ -46,7 +46,8 @@ export function NotificationBell({ module, className }) {
   });
   const { data: items = [], isFetching, refetch: refetchList } = useGetNotificationsQuery(
     { module },
-    { skip: skip || !open },
+    // Refetch every time the popover opens so it matches the latest count.
+    { skip: skip || !open, refetchOnMountOrArgChange: true },
   );
   const [markRead] = useMarkNotificationReadMutation();
   const [markAllRead, { isLoading: markingAll }] = useMarkAllNotificationsReadMutation();

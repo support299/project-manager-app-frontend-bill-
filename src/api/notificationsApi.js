@@ -1,7 +1,7 @@
 import { baseApi, unwrap } from "./baseApi.js";
 
 /** Poll interval for the bell's unread count (ms). */
-export const NOTIFICATION_POLL_MS = 30_000;
+export const NOTIFICATION_POLL_MS = 10_000;
 
 /**
  * In-app notifications. Every call is scoped by `module`:
